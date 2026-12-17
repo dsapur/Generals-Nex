@@ -1098,9 +1098,6 @@ void OpenContain::exitObjectViaDoor( Object *exitObj, ExitDoorType exitDoor )
 		std::vector<Coord3D> exitPath;
 		exitPath.push_back(endPosition);
 		exitPath.push_back(endPosition); // Do it twice, in case units stack up due to brief flying.  jba.
-		if (const Coord3D *rallyPoint = getRallyPoint()) {
-			exitPath.push_back(*rallyPoint);
-		}
 
 		if( ai )
 		{
@@ -1109,7 +1106,7 @@ void OpenContain::exitObjectViaDoor( Object *exitObj, ExitDoorType exitDoor )
 				physics->setAllowToFall(false);
 			}
 
-			ai->aiFollowPath( &exitPath, me, CMD_FROM_AI );
+			dispatchToRallyPoint( exitObj, me, exitPath, FALSE, FALSE );
 
 			TheAI->pathfinder()->updateGoal(exitObj, &endPosition, TheTerrainLogic->getLayerForDestination(&endPosition));
 		}

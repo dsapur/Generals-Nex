@@ -112,16 +112,11 @@ void SupplyCenterProductionExitUpdate::exitObjectViaDoor( Object *newObj, ExitDo
 		Coord3D tmp; tmp.x = p.X; tmp.y = p.Y; tmp.z = p.Z;
 		exitPath.push_back(tmp);
 
-		if (const Coord3D *rallyPt = getRallyPoint())
-		{
-			exitPath.push_back(*rallyPt);
-		}
+		dispatchToRallyPoint( newObj, creationObject, exitPath, TRUE, FALSE );
 
 		AIUpdateInterface  *ai = newObj->getAIUpdateInterface();
 		if( ai )
 		{
-			ai->aiFollowExitProductionPath( &exitPath, creationObject, CMD_FROM_AI );
-
 			// Here is the special bit for this exit style, force wanting on SupplyTruck types
 			SupplyTruckAIInterface* supplyTruckAI = ai->getSupplyTruckAIInterface();
 

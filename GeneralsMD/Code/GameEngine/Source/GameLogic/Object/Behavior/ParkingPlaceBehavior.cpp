@@ -854,8 +854,12 @@ void ParkingPlaceBehavior::exitObjectViaDoor( Object *newObj, ExitDoorType exitD
 		Bool movedToRallyPoint = FALSE;
 		if( producedAtHelipad )
 		{
-			const Coord3D *rallyPoint = getRallyPoint();
-			if( rallyPoint )
+			if( Object *rallyTarget = resolveRallyTargetObject() )
+			{
+				ai->aiGuardObject( rallyTarget, GUARDMODE_NORMAL, CMD_FROM_AI );
+				movedToRallyPoint = TRUE;
+			}
+			else if( const Coord3D *rallyPoint = getRallyPoint() )
 			{
 				ai->aiMoveToPosition( rallyPoint, CMD_FROM_AI );
 				movedToRallyPoint = TRUE;

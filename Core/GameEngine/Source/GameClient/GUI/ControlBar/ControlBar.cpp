@@ -2011,6 +2011,39 @@ void ControlBar::update()
 
 	}
 
+	// Keep the rally point marker glued to moving target units across non-command structure contexts.
+	if( m_currContext == CB_CONTEXT_MULTI_SELECT ||
+		m_currContext == CB_CONTEXT_UNDER_CONSTRUCTION ||
+		m_currContext == CB_CONTEXT_OCL_TIMER )
+	{
+		if( m_currContext == CB_CONTEXT_MULTI_SELECT && isMultiSelectStructureGroup() && TheInGameUI )
+		{
+			const DrawableList *selectedDrawables = TheInGameUI->getAllSelectedDrawables();
+			if( selectedDrawables )
+			{
+				for( DrawableListCIt it = selectedDrawables->begin(); it != selectedDrawables->end(); ++it )
+				{
+					Drawable *sDraw = *it;
+					Object *sObj = sDraw ? sDraw->getObject() : nullptr;
+					ExitInterface *sExit = sObj ? sObj->getObjectExitInterface() : nullptr;
+					if( sObj && sObj->isLocallyControlled() && sExit && sExit->getRallyTarget() != INVALID_ID )
+					{
+						showRallyPoint( sExit->getRallyPoint() );
+						break;
+					}
+				}
+			}
+		}
+		else if( obj->isLocallyControlled() && obj->getObjectExitInterface() )
+		{
+			ExitInterface *exit = obj->getObjectExitInterface();
+			if( exit->getRallyTarget() != INVALID_ID )
+			{
+				showRallyPoint( exit->getRallyPoint() );
+			}
+		}
+	}
+
 
 
 }

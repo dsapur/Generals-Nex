@@ -103,18 +103,19 @@ static Bool isBoardableContainer( const Object *obj, const ContainModuleInterfac
 	return FALSE;
 }
 
-static Bool tryExecuteSmartBoardHotkey()
+static void buildSmartBoardPlan( std::vector<SmartBoardGroup> &groups, std::vector<ObjectID> &savedSelectionIDs )
 {
-	if( !TheInGameUI || !TheMessageStream || !TheActionManager || !ThePartitionManager || !ThePlayerList )
-		return FALSE;
+	groups.clear();
+	savedSelectionIDs.clear();
+
+	if( !TheInGameUI || !TheActionManager || !ThePartitionManager || !ThePlayerList )
+		return;
 
 	Player *localPlayer = ThePlayerList->getLocalPlayer();
 	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
 	if( !localPlayer || !selected || selected->empty() )
-		return FALSE;
+		return;
 
-	std::vector<Object *> selectedObjs;
-	std::vector<ObjectID> savedSelectionIDs;
 	std::vector<SmartBoardContainer> containers;
 	std::vector<Object *> passengers;
 	Bool hasInfantryPassenger = FALSE;
@@ -128,7 +129,6 @@ static Bool tryExecuteSmartBoardHotkey()
 		if( obj->isKindOf( KINDOF_IGNORED_IN_GUI ) || obj->testStatus( OBJECT_STATUS_SOLD ) || obj->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) )
 			continue;
 
-		selectedObjs.push_back( obj );
 		savedSelectionIDs.push_back( obj->getID() );
 
 		ContainModuleInterface *contain = obj->getContain();
@@ -157,7 +157,7 @@ static Bool tryExecuteSmartBoardHotkey()
 	}
 
 	if( passengers.empty() )
-		return FALSE;
+		return;
 
 	// If mixed squad has both carrier units (Humvee/Helix/BattleBus) and regular units/infantry,
 	// keep carriers acting as containers rather than trying to board each other.
@@ -236,9 +236,8 @@ static Bool tryExecuteSmartBoardHotkey()
 	}
 
 	if( containers.empty() )
-		return FALSE;
+		return;
 
-	std::vector<SmartBoardGroup> groups;
 	for( size_t i = 0; i < passengers.size(); ++i )
 	{
 		Object *p = passengers[i];
@@ -304,6 +303,16 @@ static Bool tryExecuteSmartBoardHotkey()
 		}
 	}
 
+}
+
+static Bool tryExecuteSmartBoardHotkey()
+{
+	if( !TheMessageStream )
+		return FALSE;
+
+	std::vector<SmartBoardGroup> groups;
+	std::vector<ObjectID> savedSelectionIDs;
+	buildSmartBoardPlan( groups, savedSelectionIDs );
 	if( groups.empty() )
 		return FALSE;
 
@@ -330,6 +339,17 @@ static Bool tryExecuteSmartBoardHotkey()
 
 	return TRUE;
 }
+}
+
+Bool canExecuteSmartBoardHotkey()
+{
+	if( !TheInGameUI || TheInGameUI->getSelectCount() <= 0 || !TheInGameUI->areSelectedObjectsControllable() )
+		return FALSE;
+
+	std::vector<SmartBoardGroup> groups;
+	std::vector<ObjectID> savedSelectionIDs;
+	buildSmartBoardPlan( groups, savedSelectionIDs );
+	return !groups.empty();
 }
 //-----------------------------------------------------------------------------
 // DEFINES ////////////////////////////////////////////////////////////////////

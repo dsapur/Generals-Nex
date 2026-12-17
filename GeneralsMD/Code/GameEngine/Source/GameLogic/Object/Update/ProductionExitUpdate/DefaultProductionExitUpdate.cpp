@@ -98,20 +98,7 @@ void DefaultProductionExitUpdate::exitObjectViaDoor( Object *newObj, ExitDoorTyp
 		std::vector<Coord3D> exitPath;
 		exitPath.push_back(tmp);
 
-		AIUpdateInterface  *ai = newObj->getAIUpdateInterface();
-		if (const Coord3D *rallyPt = getRallyPoint())
-		{
-			tmp = *rallyPt;
-			if (ai && ai->isDoingGroundMovement())
-			{
-				if (TheAI->pathfinder()->adjustDestination(newObj, ai->getLocomotorSet(), &tmp))
-					exitPath.push_back(tmp);
-
-			}
-		}
-		if (ai) {
-			ai->aiFollowExitProductionPath( &exitPath, creationObject, CMD_FROM_AI );
-		}
+		dispatchToRallyPoint( newObj, creationObject, exitPath, TRUE, TRUE );
 	}
 
 }

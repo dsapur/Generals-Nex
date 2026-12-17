@@ -649,7 +649,17 @@ StateReturnType AIGuardReturnState::onEnter()
 //		return STATE_FAILURE; // early termination because we found a target.
 
 	Object* targetToGuard = getGuardMachine()->findTargetToGuardByID();
-	m_goalPosition = targetToGuard ? *targetToGuard->getPosition() : *getGuardMachine()->getPositionToGuard();
+	if (targetToGuard)
+	{
+		const Object *posObj = (targetToGuard->isContained() && targetToGuard->getContainedBy())
+			? targetToGuard->getContainedBy()
+			: targetToGuard;
+		m_goalPosition = *posObj->getPosition();
+	}
+	else
+	{
+		m_goalPosition = *getGuardMachine()->getPositionToGuard();
+	}
 
 	const PolygonTrigger *area = getGuardMachine()->getAreaToGuard();
 	if (area)
@@ -674,6 +684,26 @@ StateReturnType AIGuardReturnState::update()
 		m_nextReturnScanTime = now + TheAI->getAiData()->m_guardEnemyReturnScanRate;
 		if (getGuardMachine()->lookForInnerTarget())
 			return STATE_FAILURE; // early termination because we found a target.
+
+		if (Object* targetToGuard = getGuardMachine()->findTargetToGuardByID())
+		{
+			const Object *posObj = (targetToGuard->isContained() && targetToGuard->getContainedBy())
+				? targetToGuard->getContainedBy()
+				: targetToGuard;
+			Coord3D desiredGoal = *posObj->getPosition();
+			AIUpdateInterface *ai = getMachineOwner()->getAIUpdateInterface();
+			if (ai && ai->isDoingGroundMovement())
+			{
+				TheAI->pathfinder()->adjustDestination(getMachineOwner(), ai->getLocomotorSet(), &desiredGoal);
+			}
+			const Real dx = desiredGoal.x - m_goalPosition.x;
+			const Real dy = desiredGoal.y - m_goalPosition.y;
+			if (dx * dx + dy * dy > sqr(3.0f * PATHFIND_CELL_SIZE_F))
+			{
+				m_goalPosition = desiredGoal;
+				computePath();
+			}
+		}
 	}
 
 	// Just let the return movement finish.
@@ -758,7 +788,10 @@ StateReturnType AIGuardIdleState::update()
 	Object* targetToGuard = getGuardMachine()->findTargetToGuardByID();
 	if (targetToGuard)
 	{
-		Coord3D pos = *targetToGuard->getPosition();
+		const Object *posObj = (targetToGuard->isContained() && targetToGuard->getContainedBy())
+			? targetToGuard->getContainedBy()
+			: targetToGuard;
+		Coord3D pos = *posObj->getPosition();
 		Real delta = m_guardeePos.x-pos.x;
 		if (delta*delta > 4*PATHFIND_CELL_SIZE_F*PATHFIND_CELL_SIZE_F) {
 			m_guardeePos = pos;

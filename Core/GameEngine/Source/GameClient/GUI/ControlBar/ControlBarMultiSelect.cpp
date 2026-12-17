@@ -470,10 +470,10 @@ void ControlBar::updateContextMultiSelect()
 		{
 			Drawable *sDraw = *it;
 			Object *sObj = sDraw ? sDraw->getObject() : nullptr;
-			if( sObj && sObj->isLocallyControlled() && sObj->getObjectExitInterface() )
+			if( sObj && sObj->isLocallyControlled() && sObj->getObjectExitInterface() &&
+				sObj->getObjectExitInterface()->getRallyTarget() != INVALID_ID )
 			{
-				if( sObj->getObjectExitInterface()->getRallyTarget() != INVALID_ID )
-					showRallyPoint( sObj->getObjectExitInterface()->getRallyPoint() );
+				showRallyPoint( sObj->getObjectExitInterface()->getRallyPoint() );
 				break;
 			}
 		}

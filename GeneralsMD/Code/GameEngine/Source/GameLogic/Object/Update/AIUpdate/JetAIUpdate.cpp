@@ -2031,7 +2031,11 @@ UpdateSleepTime JetAIUpdate::update()
 				{
 					if (ExitInterface *exitInterface = airfield->getObjectExitInterface())
 					{
-						if (const Coord3D *rallyPoint = exitInterface->getRallyPoint())
+						if (Object *rallyTarget = exitInterface->resolveRallyTargetObject())
+						{
+							aiGuardObject( rallyTarget, GUARDMODE_NORMAL, CMD_FROM_AI );
+						}
+						else if (const Coord3D *rallyPoint = exitInterface->getRallyPoint())
 						{
 							aiMoveToPosition( rallyPoint, CMD_FROM_AI );
 						}

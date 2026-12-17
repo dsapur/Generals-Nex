@@ -596,6 +596,21 @@ public:
 
   Bool canAutoAcquireWhileStealthed() const ;
 
+	void setExitProductionRallyTarget( ObjectID targetID, const Coord3D *fallbackPos = nullptr )
+	{
+		m_exitProductionRallyTargetID = targetID;
+		if( fallbackPos )
+		{
+			m_exitProductionRallyFallbackPos = *fallbackPos;
+			m_hasExitProductionRallyFallbackPos = TRUE;
+		}
+		else
+		{
+			m_exitProductionRallyFallbackPos.zero();
+			m_hasExitProductionRallyFallbackPos = FALSE;
+		}
+	}
+
 
 protected:
 
@@ -778,6 +793,11 @@ private:
 
 	// Note the id of a crate we caused to be created.
 	ObjectID			m_crateCreated;
+
+	// Pending dynamic rally target to guard/follow once factory exit path completes.
+	ObjectID			m_exitProductionRallyTargetID;
+	Coord3D				m_exitProductionRallyFallbackPos;
+	Bool				m_hasExitProductionRallyFallbackPos;
 
 	Int						m_tmpInt;
 

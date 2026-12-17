@@ -46,6 +46,7 @@
 #include "Common/Geometry.h"
 #include "GameClient/GUICommandTranslator.h"
 #include "GameClient/CommandXlat.h"
+#include "GameLogic/Object.h"
 
 
 // PRIVATE ////////////////////////////////////////////////////////////////////////////////////////
@@ -299,31 +300,47 @@ static CommandStatus doSetRallyPointCommand( const CommandButton *command, const
 {
 
 	// sanity
-	if( command == nullptr || mouse == nullptr )
+	if( command == nullptr || mouse == nullptr || !TheTacticalView || !TheInGameUI || !TheMessageStream )
 		return COMMAND_COMPLETE;
 
-	//
-	// we can only set rally points for structures ... and we never multiple select structures
-	// so we must be sure there is only one thing selected (that thing we will set the point on)
-	//
-	DEBUG_ASSERTCRASH( TheInGameUI->getSelectCount() == 1,
-										 ("doSetRallyPointCommand: The selected count is not 1, we can only set a rally point on a *SINGLE* building\n") );
-	Drawable *draw = TheInGameUI->getFirstSelectedDrawable();
-	DEBUG_ASSERTCRASH( draw, ("doSetRallyPointCommand: No selected object") );
-
-	// sanity
-	if( draw == nullptr || draw->getObject() == nullptr )
-		return COMMAND_COMPLETE;
-
-	// convert mouse point to world coords
+	Drawable *picked = TheTacticalView->pickDrawable( mouse, FALSE, PICK_TYPE_SELECTABLE );
+	Object *pickedObj = picked ? picked->getObject() : nullptr;
+	ObjectID targetID = INVALID_ID;
 	Coord3D world;
-	if( !TheTacticalView->screenToTerrain( mouse, &world ) )
+
+	if( pickedObj && !pickedObj->isEffectivelyDead() && !pickedObj->isDestroyed() && !pickedObj->isOffMap() && !pickedObj->isKindOf( KINDOF_STRUCTURE ) )
+	{
+		const Object *posObj = (pickedObj->isContained() && pickedObj->getContainedBy())
+			? pickedObj->getContainedBy()
+			: pickedObj;
+		world = *posObj->getPosition();
+		targetID = pickedObj->getID();
+	}
+	else if( !TheTacticalView->screenToTerrain( mouse, &world ) )
+	{
+		return COMMAND_COMPLETE;
+	}
+
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	if( !selected )
 		return COMMAND_COMPLETE;
 
-	// send the message to set the rally point
-	GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_SET_RALLY_POINT );
-	msg->appendObjectIDArgument( draw->getObject()->getID() );
-	msg->appendLocationArgument( world );
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		Drawable *draw = *it;
+		Object *srcObj = draw ? draw->getObject() : nullptr;
+		if( !srcObj || !srcObj->isLocallyControlled() || !srcObj->isKindOf( KINDOF_AUTO_RALLYPOINT ) )
+			continue;
+
+		// send the message to set the rally point
+		GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_SET_RALLY_POINT );
+		msg->appendObjectIDArgument( srcObj->getID() );
+		msg->appendLocationArgument( world );
+		if( targetID != INVALID_ID )
+		{
+			msg->appendObjectIDArgument( targetID );
+		}
+	}
 
 	return COMMAND_COMPLETE;
 

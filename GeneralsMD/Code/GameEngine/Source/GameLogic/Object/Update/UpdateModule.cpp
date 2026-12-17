@@ -31,7 +31,10 @@
 #include "PreRTS.h"
 #include "Common/Xfer.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/AI.h"
+#include "GameLogic/AIPathfind.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/Module/AIUpdate.h"
 #include "GameLogic/Module/UpdateModule.h"
 
 
@@ -182,25 +185,62 @@ void UpdateModule::xfer( Xfer *xfer )
 }
 
 // ------------------------------------------------------------------------------------------------
-const Coord3D *ExitInterface::resolveRallyPoint( const Coord3D *fallbackPos ) const
+Object *ExitInterface::resolveRallyTargetObject() const
 {
 	if (m_rallyTargetID != INVALID_ID && TheGameLogic)
 	{
-		const Object *targetObj = TheGameLogic->findObjectByID(m_rallyTargetID);
+		Object *targetObj = TheGameLogic->findObjectByID(m_rallyTargetID);
 		if (targetObj && !targetObj->isEffectivelyDead() && !targetObj->isDestroyed() && !targetObj->isOffMap())
 		{
-			const Object *posObj = (targetObj->isContained() && targetObj->getContainedBy())
-				? targetObj->getContainedBy()
-				: targetObj;
-			m_resolvedRallyPoint = *posObj->getPosition();
-			m_hasResolvedRallyPoint = TRUE;
-			return &m_resolvedRallyPoint;
+			if (targetObj->isContained() && targetObj->getContainedBy())
+				return targetObj->getContainedBy();
+			return targetObj;
 		}
 		m_rallyTargetID = INVALID_ID;
+	}
+	return nullptr;
+}
+
+// ------------------------------------------------------------------------------------------------
+const Coord3D *ExitInterface::resolveRallyPoint( const Coord3D *fallbackPos ) const
+{
+	if (const Object *posObj = resolveRallyTargetObject())
+	{
+		m_resolvedRallyPoint = *posObj->getPosition();
+		m_hasResolvedRallyPoint = TRUE;
+		return &m_resolvedRallyPoint;
 	}
 	if (m_hasResolvedRallyPoint)
 		return &m_resolvedRallyPoint;
 	return fallbackPos;
+}
+
+// ------------------------------------------------------------------------------------------------
+void ExitInterface::dispatchToRallyPoint( Object *newObj, Object *creationObject, std::vector<Coord3D> &exitPath, Bool useExitProductionPath, Bool adjustGroundDestination ) const
+{
+	AIUpdateInterface *ai = newObj ? newObj->getAIUpdateInterface() : nullptr;
+	if (!ai)
+		return;
+
+	const Coord3D *rallyPt = getRallyPoint();
+	if (const Object *targetObj = resolveRallyTargetObject())
+	{
+		const Coord3D *fallbackPt = rallyPt ? rallyPt : targetObj->getPosition();
+		ai->setExitProductionRallyTarget(m_rallyTargetID, fallbackPt);
+	}
+	else if (rallyPt)
+	{
+		Coord3D tmp = *rallyPt;
+		if (!adjustGroundDestination || (ai->isDoingGroundMovement() && TheAI->pathfinder()->adjustDestination(newObj, ai->getLocomotorSet(), &tmp)))
+		{
+			exitPath.push_back(tmp);
+		}
+	}
+
+	if (useExitProductionPath)
+		ai->aiFollowExitProductionPath(&exitPath, creationObject, CMD_FROM_AI);
+	else
+		ai->aiFollowPath(&exitPath, creationObject, CMD_FROM_AI);
 }
 
 // ------------------------------------------------------------------------------------------------

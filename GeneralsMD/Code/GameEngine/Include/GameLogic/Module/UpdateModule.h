@@ -360,6 +360,8 @@ public:
 	virtual const Coord3D *getRallyPoint() const = 0;			///< define a "rally point" for units to move towards
 	virtual void setRallyTarget( ObjectID targetID ) { m_rallyTargetID = targetID; m_hasResolvedRallyPoint = FALSE; }
 	virtual ObjectID getRallyTarget() const { return m_rallyTargetID; }
+	Object *resolveRallyTargetObject() const;
+	void dispatchToRallyPoint( Object *newObj, Object *creationObject, std::vector<Coord3D> &exitPath, Bool useExitProductionPath = TRUE, Bool adjustGroundDestination = TRUE ) const;
 	virtual Bool useSpawnRallyPoint() const { return FALSE; }
 	virtual Bool getNaturalRallyPoint( Coord3D& rallyPoint, Bool offset = TRUE ) const {rallyPoint.x=rallyPoint.y=rallyPoint.z=0; return false;}	///< get the natural "rally point" for units to move towards
 	virtual Bool getExitPosition( Coord3D& exitPosition ) const {exitPosition.x=exitPosition.y=exitPosition.z=0; return false;};					///< access to the "Door" position of the production object

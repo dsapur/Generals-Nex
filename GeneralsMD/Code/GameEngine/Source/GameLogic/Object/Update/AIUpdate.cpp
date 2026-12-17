@@ -264,6 +264,9 @@ AIUpdateInterface::AIUpdateInterface( Thing *thing, const ModuleData* moduleData
 	m_surrenderedPlayerIndex = -1;
 #endif
 	m_crateCreated = INVALID_ID;
+	m_exitProductionRallyTargetID = INVALID_ID;
+	m_exitProductionRallyFallbackPos.zero();
+	m_hasExitProductionRallyFallbackPos = FALSE;
 	m_tmpInt = 0;
 	m_doFinalPosition = FALSE;
 	m_waitingForPath = FALSE;
@@ -898,10 +901,16 @@ Object* AIUpdateInterface::checkForCrateToPickup()
 	if (m_crateCreated != INVALID_ID)
 	{
 #if RETAIL_COMPATIBLE_CRC
-		m_crateCreated = INVALID_ID; // we have processed it, so clear it.
+		m_crateCreated = INVALID_ID;
+	m_exitProductionRallyTargetID = INVALID_ID;
+	m_exitProductionRallyFallbackPos.zero();
+	m_hasExitProductionRallyFallbackPos = FALSE; // we have processed it, so clear it.
 #endif
 		Object* crate = TheGameLogic->findObjectByID(m_crateCreated);
-		m_crateCreated = INVALID_ID; // we have processed it, so clear it.
+		m_crateCreated = INVALID_ID;
+	m_exitProductionRallyTargetID = INVALID_ID;
+	m_exitProductionRallyFallbackPos.zero();
+	m_hasExitProductionRallyFallbackPos = FALSE; // we have processed it, so clear it.
 		if (crate)
 		{
 			for (BehaviorModule** m = crate->getBehaviorModules(); *m; ++m)
@@ -1065,6 +1074,46 @@ UpdateSleepTime AIUpdateInterface::update()
 		}
 		m_movementComplete = FALSE;
 		ignoreObstacle(nullptr);
+	}
+
+	if (m_exitProductionRallyTargetID != INVALID_ID)
+	{
+		StateID curState = getStateMachine()->getCurrentStateID();
+		if (curState == AI_FOLLOW_EXITPRODUCTION_PATH || curState == AI_FOLLOW_PATH)
+		{
+			if (getLastCommandSource() != CMD_FROM_AI)
+			{
+				m_exitProductionRallyTargetID = INVALID_ID;
+				m_hasExitProductionRallyFallbackPos = FALSE;
+			}
+		}
+		else if (curState == AI_IDLE && getLastCommandSource() == CMD_FROM_AI)
+		{
+			ObjectID targetID = m_exitProductionRallyTargetID;
+			Coord3D fallbackPos = m_exitProductionRallyFallbackPos;
+			Bool hasFallback = m_hasExitProductionRallyFallbackPos;
+			m_exitProductionRallyTargetID = INVALID_ID;
+			m_hasExitProductionRallyFallbackPos = FALSE;
+
+			Object *target = TheGameLogic ? TheGameLogic->findObjectByID(targetID) : nullptr;
+			if (target && !target->isEffectivelyDead() && !target->isDestroyed() && !target->isOffMap())
+			{
+				if (target->isContained() && target->getContainedBy())
+					target = target->getContainedBy();
+				aiGuardObject(target, GUARDMODE_NORMAL, CMD_FROM_AI);
+				subMachineSleep = UPDATE_SLEEP_NONE;
+			}
+			else if (hasFallback)
+			{
+				aiMoveToPosition(&fallbackPos, CMD_FROM_AI);
+				subMachineSleep = UPDATE_SLEEP_NONE;
+			}
+		}
+		else
+		{
+			m_exitProductionRallyTargetID = INVALID_ID;
+			m_hasExitProductionRallyFallbackPos = FALSE;
+		}
 	}
 
 	UnsignedInt now = TheGameLogic->getFrame();
@@ -5133,7 +5182,7 @@ void AIUpdateInterface::xfer( Xfer *xfer )
 #if RETAIL_COMPATIBLE_CRC || RETAIL_COMPATIBLE_XFER_SAVE
 	const XferVersion currentVersion = 4;
 #else
-	const XferVersion currentVersion = 5;
+	const XferVersion currentVersion = 6;
 #endif
   XferVersion version = currentVersion;
   xfer->xferVersion( &version, currentVersion );
@@ -5355,6 +5404,12 @@ void AIUpdateInterface::xfer( Xfer *xfer )
 	}
 
 	xfer->xferObjectID(&m_crateCreated);
+	if (version >= 6)
+	{
+		xfer->xferObjectID(&m_exitProductionRallyTargetID);
+		xfer->xferCoord3D(&m_exitProductionRallyFallbackPos);
+		xfer->xferBool(&m_hasExitProductionRallyFallbackPos);
+	}
 	if (version < 3)
 	{
 		Int repulsorCountdown = 0;

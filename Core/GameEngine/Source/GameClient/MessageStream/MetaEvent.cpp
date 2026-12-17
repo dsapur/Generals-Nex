@@ -49,6 +49,7 @@
 #include "GameClient/GUICallbacks.h"
 #include "GameClient/DebugDisplay.h"	// for AudioDebugDisplay
 #include "GameClient/GameText.h"
+#include "GameClient/HotKey.h"
 #include "GameClient/MetaEvent.h"
 
 #include "GameLogic/GameLogic.h" // for TheGameLogic->getFrame()
@@ -650,6 +651,15 @@ void MetaEventTranslator::onKeyPressed(GameMessageDisposition &disp, KeyState sy
 					(!TheInGameUI || TheInGameUI->getSelectCount() == 0))
 				{
 					// Leave W free for global build hotkeys when nothing is selected.
+					continue;
+				}
+
+				if (map->m_meta == GameMessage::MSG_META_SELECT_MATCHING_UNITS &&
+					map->m_key == MK_E &&
+					map->m_modState == NONE &&
+					canExecuteSmartBoardHotkey())
+				{
+					// Leave E free for smart-boarding the current selection without expanding to all matching units.
 					continue;
 				}
 
