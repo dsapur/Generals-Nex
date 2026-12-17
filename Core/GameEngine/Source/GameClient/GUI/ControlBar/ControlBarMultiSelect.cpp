@@ -39,6 +39,38 @@
 #include "GameClient/GameWindow.h"
 #include "GameClient/InGameUI.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/Module/ProductionUpdate.h"
+
+namespace
+{
+Bool isCommandAllowedInMultiSelect( const Object *obj, const CommandButton *command )
+{
+	if( command == nullptr )
+		return FALSE;
+
+	if( BitIsSet( command->getOptions(), OK_FOR_MULTI_SELECT ) )
+		return TRUE;
+
+	if( obj && obj->isKindOf( KINDOF_STRUCTURE ) )
+	{
+		switch( command->getCommandType() )
+		{
+			case GUI_COMMAND_UNIT_BUILD:
+			case GUI_COMMAND_SET_RALLY_POINT:
+			case GUI_COMMAND_SELL:
+			case GUI_COMMAND_STOP:
+			case GUI_COMMAND_TOGGLE_OVERCHARGE:
+			case GUI_COMMAND_PLAYER_UPGRADE:
+			case GUI_COMMAND_OBJECT_UPGRADE:
+				return TRUE;
+			default:
+				break;
+		}
+	}
+
+	return FALSE;
+}
+}
 
 
 
@@ -123,7 +155,7 @@ void ControlBar::addCommonCommands( Drawable *draw, Bool firstDrawable )
 			command = commandSet->getCommandButton(i);
 
 			// add if present and can be used in a multi select
-			if( command && BitIsSet( command->getOptions(), OK_FOR_MULTI_SELECT ) == TRUE )
+			if( isCommandAllowedInMultiSelect( obj, command ) )
 			{
 
 				// put it in the common command set
@@ -287,6 +319,11 @@ void ControlBar::populateMultiSelect()
 	// set the portrait image
 	setPortraitByObject( portraitObj );
 
+	if( isMultiSelectStructureGroup() )
+	{
+		populateMultiSelectBuildQueue();
+	}
+
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -363,7 +400,8 @@ void ControlBar::updateContextMultiSelect()
 			switch( availability )
 			{
 				case COMMAND_HIDDEN:
-					win->winHide( TRUE );
+					if( command->getCommandType() != GUI_COMMAND_ATTACK_MOVE )
+						win->winHide( TRUE );
 					break;
 				case COMMAND_RESTRICTED:
 					win->winEnable( FALSE );
@@ -395,9 +433,7 @@ void ControlBar::updateContextMultiSelect()
 	}
 
 	//
-	// for each command, if any objects can do the command we enable the window, otherwise
-	// we disable it
-	//
+	// check the count of objects that can do the command and enable/disable the control,
 	for( i = 0; i < MAX_COMMANDS_PER_SET; i++ )
 	{
 		// our implementation doesn't necessarily make use of the max possible command buttons
@@ -414,9 +450,33 @@ void ControlBar::updateContextMultiSelect()
 		// check the count of objects that can do the command and enable/disable the control,
 		if( objectsThatCanDoCommand[ i ] > 0 )
 			m_commandWindows[ i ]->winEnable( TRUE );
+		else if( m_commonCommands[ i ]->getCommandType() == GUI_COMMAND_ATTACK_MOVE )
+			m_commandWindows[ i ]->winHide( TRUE );
 		else
 			m_commandWindows[ i ]->winEnable( FALSE );
 
+		if( m_commandWindows[ i ]->winIsHidden() == FALSE )
+		{
+			extern void updateProductionButtonQueueBadge( GameWindow *buttonWin, const CommandButton *cmd, Object *singleProducer, Bool isMultiSelect, Bool allowRightClickEnable );
+			updateProductionButtonQueueBadge( m_commandWindows[ i ], m_commonCommands[ i ], nullptr, TRUE, TRUE );
+		}
+
+	}
+
+	if( isMultiSelectStructureGroup() )
+	{
+		updateMultiSelectBuildQueue();
+		for( DrawableListCIt it = selectedDrawables->begin(); it != selectedDrawables->end(); ++it )
+		{
+			Drawable *sDraw = *it;
+			Object *sObj = sDraw ? sDraw->getObject() : nullptr;
+			if( sObj && sObj->isLocallyControlled() && sObj->getObjectExitInterface() )
+			{
+				if( sObj->getObjectExitInterface()->getRallyTarget() != INVALID_ID )
+					showRallyPoint( sObj->getObjectExitInterface()->getRallyPoint() );
+				break;
+			}
+		}
 	}
 
 	// After Every change to the m_commandWIndows, we need to show fill in the missing blanks with the images

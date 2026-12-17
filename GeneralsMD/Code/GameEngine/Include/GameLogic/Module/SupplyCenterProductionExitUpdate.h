@@ -102,12 +102,14 @@ inline void SupplyCenterProductionExitUpdate::setRallyPoint( const Coord3D *pos 
 {
 	m_rallyPoint = *pos;
 	m_rallyPointExists = true;
+	m_rallyTargetID = INVALID_ID;
+	m_hasResolvedRallyPoint = FALSE;
 }
 
 inline const Coord3D *SupplyCenterProductionExitUpdate::getRallyPoint() const
 {
 	if (m_rallyPointExists)
-		return &m_rallyPoint;
+		return resolveRallyPoint(&m_rallyPoint);
 
 	return nullptr;
 }

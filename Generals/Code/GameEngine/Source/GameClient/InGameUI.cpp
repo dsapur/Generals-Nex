@@ -195,6 +195,8 @@ struct MatchingUnitSelectionData
 	const ThingTemplate *templateToSelect;
 	DrawableList newlySelectedDrawables;
 	Bool isCarBomb;
+	Bool includeStructures;
+	Bool includeUnderConstruction;
 };
 // ------------------------------------------------------------------------------------------------
 static Bool similarUnitSelection( Drawable *test, void *userData )
@@ -216,12 +218,21 @@ static Bool similarUnitSelection( Drawable *test, void *userData )
 			isEquivalent = TRUE;
 		}
 
+		// Allow AoE2-style multi-selection of matching structures when a structure template is being matched.
+		const Bool canMultiSelect = object->isMassSelectable() ||
+			(data->includeStructures &&
+			 object->isKindOf( KINDOF_STRUCTURE ) &&
+			 object->isSelectable() &&
+			 !object->isEffectivelyDead() &&
+			 !object->getStatusBits().test( OBJECT_STATUS_SOLD ) &&
+			 (data->includeUnderConstruction || !object->getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION )));
+
 		// only select objects if not already selected
 		if( object && isEquivalent &&
 			  object->isLocallyControlled() &&
 				!object->isContained() &&
 				!( object->getDrawable()->isSelected() ) &&
-				object->isMassSelectable() && // And only if they can be multiply selected. (otherwise the drawable will be, but the object will not be)
+				canMultiSelect && // And only if they can be multiply selected. (otherwise the drawable will be, but the object will not be)
 				!object->isOffMap()
 				)
 		{
@@ -2958,7 +2969,7 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 						setMouseCursor( Mouse::GENERIC_INVALID );
 						break;
 					case GameMessage::MSG_SET_RALLY_POINT_HINT:
-						if ( !drawSelectable )
+						if ( !drawSelectable || TheGlobalData->m_useAlternateMouse )
 							setMouseCursor( Mouse::SET_RALLY_POINT );
 						else
 							setMouseCursor( Mouse::SELECTING );
@@ -4967,6 +4978,8 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 	//std::set<AsciiString> drawableList;
 	std::set<const ThingTemplate*> drawableList;
 	Bool carBomb = FALSE;
+	Bool hasStructure = FALSE;
+	Bool includeUnderConstruction = FALSE;
 
 	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
 	{
@@ -4979,6 +4992,14 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 			if( draw->getObject()->testStatus( OBJECT_STATUS_IS_CARBOMB ) )
 			{
 				carBomb = TRUE;
+			}
+			if( draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+			{
+				hasStructure = TRUE;
+				if( draw->getObject()->getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION ) )
+				{
+					includeUnderConstruction = TRUE;
+				}
 			}
 		}
 	}
@@ -5000,6 +5021,8 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 
 		data.templateToSelect = templateName;
 		data.isCarBomb        = carBomb;
+		data.includeStructures = hasStructure && templateName->isKindOf( KINDOF_STRUCTURE );
+		data.includeUnderConstruction = includeUnderConstruction;
 		if (region)
 			newSelectionCount +=TheTacticalView->iterateDrawablesInRegion(region, similarUnitSelection, (void *)&data);
 		else
@@ -5115,11 +5138,19 @@ Int InGameUI::selectAllUnitsByTypeAcrossMap(KindOfMaskType mustBeSet, KindOfMask
 	}
 	else if (numSelected == 0)
 	{
-		Drawable *draw = getFirstSelectedDrawable();
-		if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+		if (getSelectCount() == 0)
 		{
-			UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+			UnicodeString msgStr = TheGameText->fetch( "GUI:NothingSelected" );
 			message( msgStr );
+		}
+		else
+		{
+			Drawable *draw = getFirstSelectedDrawable();
+			if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+			{
+				UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+				message( msgStr );
+			}
 		}
 	}
 	else
@@ -5144,11 +5175,19 @@ Int InGameUI::selectMatchingAcrossMap()
 	}
 	else if (numSelected == 0)
 	{
-		Drawable *draw = getFirstSelectedDrawable();
-		if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+		if (getSelectCount() == 0)
 		{
-			UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+			UnicodeString msgStr = TheGameText->fetch( "GUI:NothingSelected" );
 			message( msgStr );
+		}
+		else
+		{
+			Drawable *draw = getFirstSelectedDrawable();
+			if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+			{
+				UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+				message( msgStr );
+			}
 		}
 	}
 	else

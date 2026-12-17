@@ -50,11 +50,155 @@
 #include "GameClient/GameWindow.h"
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/Keyboard.h"
 #include "GameClient/AnimateWindowManager.h"
 
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/Module/ProductionUpdate.h"
+
+#include <vector>
+
+namespace
+{
+void collectSelectedObjectIDs( std::vector<ObjectID> &outIDs )
+{
+	outIDs.clear();
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	if( !selected )
+		return;
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		Drawable *d = *it;
+		Object *o = d ? d->getObject() : nullptr;
+		if( o && o->isLocallyControlled() )
+			outIDs.push_back( o->getID() );
+	}
+}
+
+void emitLogicSelectionIDs( const std::vector<ObjectID> &ids )
+{
+	GameMessage *selMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+	selMsg->appendBooleanArgument( TRUE );
+	for( size_t idx = 0; idx < ids.size(); ++idx )
+		selMsg->appendObjectIDArgument( ids[idx] );
+}
+
+void emitLogicSelectSingle( ObjectID id )
+{
+	GameMessage *selMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+	selMsg->appendBooleanArgument( TRUE );
+	selMsg->appendObjectIDArgument( id );
+}
+
+struct QueuedCancelItem
+{
+	ObjectID producerID;
+	Bool isUnit;
+	ProductionID productionID;
+	const UpgradeTemplate *upgradeT;
+};
+
+void collectSelectedProducers( Object *singleObj, Bool isMultiSelect, std::vector<Object *> &outProducers )
+{
+	outProducers.clear();
+	if( isMultiSelect )
+	{
+		const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+		if( !selected )
+			return;
+		for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+		{
+			Drawable *d = *it;
+			Object *cand = d ? d->getObject() : nullptr;
+			if( cand && cand->isLocallyControlled() && !cand->isEffectivelyDead() &&
+				!cand->getStatusBits().test( OBJECT_STATUS_SOLD ) &&
+				cand->getProductionUpdateInterface() != nullptr )
+			{
+				outProducers.push_back( cand );
+			}
+		}
+	}
+	else if( singleObj && singleObj->isLocallyControlled() && singleObj->getProductionUpdateInterface() != nullptr )
+	{
+		outProducers.push_back( singleObj );
+	}
+}
+
+void emitCancelItems( const std::vector<QueuedCancelItem> &items, Object *currentSingleObj, Bool isMultiSelect )
+{
+	if( items.empty() )
+		return;
+
+	std::vector<ObjectID> savedSelection;
+	if( isMultiSelect )
+		collectSelectedObjectIDs( savedSelection );
+	else if( currentSingleObj )
+		savedSelection.push_back( currentSingleObj->getID() );
+
+	const Bool needSelectionBracket = isMultiSelect ||
+		items.size() > 1 ||
+		currentSingleObj == nullptr ||
+		items[0].producerID != currentSingleObj->getID();
+
+	ObjectID activeProducer = needSelectionBracket ? INVALID_ID : currentSingleObj->getID();
+	for( size_t idx = 0; idx < items.size(); ++idx )
+	{
+		if( needSelectionBracket && items[idx].producerID != activeProducer )
+		{
+			emitLogicSelectSingle( items[idx].producerID );
+			activeProducer = items[idx].producerID;
+		}
+		if( items[idx].isUnit )
+		{
+			GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_CANCEL_UNIT_CREATE );
+			msg->appendIntegerArgument( items[idx].productionID );
+		}
+		else if( items[idx].upgradeT )
+		{
+			GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_CANCEL_UPGRADE );
+			msg->appendIntegerArgument( items[idx].upgradeT->getUpgradeNameKey() );
+		}
+	}
+
+	if( needSelectionBracket && !savedSelection.empty() )
+		emitLogicSelectionIDs( savedSelection );
+}
+
+void cancelAllQueuedAcrossSelection( Object *singleObj, Bool isMultiSelect )
+{
+	std::vector<Object *> producers;
+	collectSelectedProducers( singleObj, isMultiSelect, producers );
+	std::vector<QueuedCancelItem> items;
+	for( size_t p = 0; p < producers.size(); ++p )
+	{
+		ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
+		if( !pu )
+			continue;
+		for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+		{
+			QueuedCancelItem item;
+			item.producerID = producers[p]->getID();
+			if( entry->getProductionType() == PRODUCTION_UNIT )
+			{
+				item.isUnit = TRUE;
+				item.productionID = entry->getProductionID();
+				item.upgradeT = nullptr;
+				items.push_back( item );
+			}
+			else if( entry->getProductionType() == PRODUCTION_UPGRADE && entry->getProductionUpgrade() )
+			{
+				item.isUnit = FALSE;
+				item.productionID = (ProductionID)0;
+				item.upgradeT = entry->getProductionUpgrade();
+				items.push_back( item );
+			}
+		}
+	}
+	emitCancelItems( items, singleObj, isMultiSelect );
+}
+}
 
 
 
@@ -194,9 +338,12 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 
 	TheInGameUI->placeBuildAvailable( nullptr, nullptr );
 
+	const Bool isRightClick = (gadgetMessage == GBM_SELECTED_RIGHT);
+	const Bool isShiftDown = (TheKeyboard && TheKeyboard->isShift());
+
 	//Play any available unit specific sound for button
 	Player *player = ThePlayerList->getLocalPlayer();
-	if( player )
+	if( !isRightClick && player )
 	{
 		AudioEventRTS sound = *commandButton->getUnitSpecificSound();
 		sound.setPlayerIndex( player->getPlayerIndex() );
@@ -228,16 +375,28 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		//---------------------------------------------------------------------------------------------
 		case GUI_COMMAND_DOZER_CONSTRUCT:
 		{
+			const ThingTemplate *whatToBuild = commandButton->getThingTemplate();
+			Object *dozerObj = obj;
+			Drawable *dozerDraw = m_currentSelectedDrawable;
+
+			if( m_usingGlobalDozerContext )
+			{
+				Object *bestDozer = findBestDozerForBuild( whatToBuild );
+				if( bestDozer && bestDozer->getDrawable() )
+				{
+					dozerObj = bestDozer;
+					dozerDraw = bestDozer->getDrawable();
+				}
+			}
 
 			// sanity
-			if( m_currentSelectedDrawable == nullptr )
+			if( dozerDraw == nullptr || dozerObj == nullptr )
 				break;
 
 			//Kris: September 27, 2002
 			//Make sure we have enough CASH to build it WHEN we click the button to build it,
 			//before actually previewing the purchase, otherwise, cancel altogether.
-			const ThingTemplate *whatToBuild = commandButton->getThingTemplate();
-			CanMakeType cmt = TheBuildAssistant->canMakeUnit( obj, whatToBuild );
+			CanMakeType cmt = TheBuildAssistant->canMakeUnit( dozerObj, whatToBuild );
 			if (cmt == CANMAKE_NO_MONEY)
 			{
 				TheEva->setShouldPlay(EVA_InsufficientFunds);
@@ -261,7 +420,7 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 			}
 
 			// tell the UI that we want to build something so we get a building at the cursor
-			TheInGameUI->placeBuildAvailable( commandButton->getThingTemplate(), m_currentSelectedDrawable );
+			TheInGameUI->placeBuildAvailable( commandButton->getThingTemplate(), dozerDraw );
 
 			break;
 
@@ -385,68 +544,271 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		{
 			const ThingTemplate *whatToBuild = commandButton->getThingTemplate();
 
-			// get the "factory" object that is going to make the thing
-			Object *factory = obj;
-			if( factory == nullptr )
-				break;
-
 			// sanity, we must have something to build
 			DEBUG_ASSERTCRASH( whatToBuild, ("Undefined BUILD command for object '%s'",
 												 commandButton->getThingTemplate()->getName().str()) );
-
-			CanMakeType cmt = TheBuildAssistant->canMakeUnit(factory, whatToBuild);
-
-			if (cmt == CANMAKE_NO_MONEY)
-			{
-				TheEva->setShouldPlay(EVA_InsufficientFunds);
-				TheInGameUI->message( "GUI:NotEnoughMoneyToBuild" );
-				break;
-			}
-			else if (cmt == CANMAKE_QUEUE_FULL)
-			{
-				TheInGameUI->message( "GUI:ProductionQueueFull" );
-				break;
-			}
-			else if (cmt == CANMAKE_PARKING_PLACES_FULL)
-			{
-				TheInGameUI->message( "GUI:ParkingPlacesFull" );
-				break;
-			}
-			else if( cmt == CANMAKE_MAXED_OUT_FOR_PLAYER )
-			{
-				TheInGameUI->message( "GUI:UnitMaxedOut" );
-				break;
-			}
-			else if (cmt != CANMAKE_OK)
-			{
-				DEBUG_CRASH( ("Cannot create '%s' because the factory object '%s' returns false for canMakeUnit",
-																whatToBuild->getName().str(),
-																factory->getTemplate()->getName().str()) );
-				break;
-			}
-
-			// get the production interface from the factory object
-			ProductionUpdateInterface *pu = factory->getProductionUpdateInterface();
-
-			// sanity, we can't build things if we can't produce units
-			if( pu == nullptr )
-			{
-
-				DEBUG_CRASH( ("Cannot create '%s' because the factory object '%s' is not capable of producing units",
-																whatToBuild->getName().str(),
-																factory->getTemplate()->getName().str()) );
+			if( whatToBuild == nullptr )
 				break;
 
+			if( isRightClick )
+			{
+				std::vector<Object *> producers;
+				collectSelectedProducers( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, producers );
+				std::vector<QueuedCancelItem> items;
+
+				if( isShiftDown )
+				{
+					for( size_t p = 0; p < producers.size(); ++p )
+					{
+						ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
+						if( !pu )
+							continue;
+						for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+						{
+							if( entry->getProductionType() == PRODUCTION_UNIT && entry->getProductionObject() == whatToBuild )
+							{
+								QueuedCancelItem item;
+								item.producerID = producers[p]->getID();
+								item.isUnit = TRUE;
+								item.productionID = entry->getProductionID();
+								item.upgradeT = nullptr;
+								items.push_back( item );
+							}
+						}
+					}
+				}
+				else
+				{
+					// Cancel one tail-most matching entry from the producer with the longest queue.
+					Int bestQueueCount = -1;
+					Object *bestProducer = nullptr;
+					ProductionID bestProdID = (ProductionID)0;
+					for( size_t p = 0; p < producers.size(); ++p )
+					{
+						ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
+						if( !pu )
+							continue;
+						Bool foundInProducer = FALSE;
+						ProductionID tailMatchID = (ProductionID)0;
+						for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+						{
+							if( entry->getProductionType() == PRODUCTION_UNIT && entry->getProductionObject() == whatToBuild )
+							{
+								foundInProducer = TRUE;
+								tailMatchID = entry->getProductionID();
+							}
+						}
+						if( foundInProducer )
+						{
+							const Int qCount = (Int)pu->getProductionCount();
+							if( qCount >= bestQueueCount )
+							{
+								bestQueueCount = qCount;
+								bestProducer = producers[p];
+								bestProdID = tailMatchID;
+							}
+						}
+					}
+					if( bestProducer )
+					{
+						QueuedCancelItem item;
+						item.producerID = bestProducer->getID();
+						item.isUnit = TRUE;
+						item.productionID = bestProdID;
+						item.upgradeT = nullptr;
+						items.push_back( item );
+					}
+				}
+
+				emitCancelItems( items, obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
+				break;
 			}
 
-			// get a new production id to assign to this
-			ProductionID productionID = pu->requestUniqueUnitID();
+			// Collect eligible producer(s): single selected factory, or all matching selected factories in multi-select.
+			std::vector<Object *> producers;
+			if( m_currContext == CB_CONTEXT_MULTI_SELECT )
+			{
+				const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+				if( selected )
+				{
+					for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+					{
+						Drawable *d = *it;
+						Object *cand = d ? d->getObject() : nullptr;
+						if( !cand || !cand->isLocallyControlled() || cand->isEffectivelyDead() ||
+							cand->getStatusBits().test( OBJECT_STATUS_SOLD ) ||
+							cand->getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION ) )
+							continue;
+						if( cand->getProductionUpdateInterface() == nullptr )
+							continue;
 
-			// create a message to build this thing
+						const CommandSet *cs = findCommandSet( cand->getCommandSetString() );
+						if( cs == nullptr )
+							continue;
+						Bool hasCommand = FALSE;
+						for( Int slot = 0; slot < MAX_COMMANDS_PER_SET; ++slot )
+						{
+							const CommandButton *btn = cs->getCommandButton( slot );
+							if( btn && btn->getCommandType() == GUI_COMMAND_UNIT_BUILD && btn->getThingTemplate() == whatToBuild )
+							{
+								hasCommand = TRUE;
+								break;
+							}
+						}
+						if( hasCommand )
+							producers.push_back( cand );
+					}
+				}
+			}
+			else if( obj != nullptr )
+			{
+				producers.push_back( obj );
+			}
 
-			GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_QUEUE_UNIT_CREATE );
-			msg->appendIntegerArgument( whatToBuild->getTemplateID() );
-			msg->appendIntegerArgument( productionID );
+			if( producers.empty() )
+				break;
+
+			// Shift-click queues 5 units at once (e.g., 5 selected buildings => 1 unit each); normal click queues 1.
+			const Int requestedCount = (TheKeyboard && TheKeyboard->isShift()) ? 5 : 1;
+			Player *localPlayer = ThePlayerList->getLocalPlayer();
+			const Int unitCost = localPlayer ? whatToBuild->calcCostToBuild( localPlayer ) : 0;
+			Int remainingMoney = (localPlayer && localPlayer->getMoney()) ? (Int)localPlayer->getMoney()->countMoney() : 0;
+
+			std::vector<Int> projectedCount( producers.size(), 0 );
+			std::vector<Real> frontRemaining( producers.size(), 0.0f );
+			std::vector<Int> assignedPerProducer( producers.size(), 0 );
+
+			for( size_t idx = 0; idx < producers.size(); ++idx )
+			{
+				ProductionUpdateInterface *pu = producers[idx]->getProductionUpdateInterface();
+				if( pu )
+				{
+					projectedCount[idx] = (Int)pu->getProductionCount();
+					const ProductionEntry *firstEntry = pu->firstProduction();
+					if( firstEntry )
+						frontRemaining[idx] = 1.0f - (firstEntry->getPercentComplete() / 100.0f);
+				}
+			}
+
+			CanMakeType firstFailure = CANMAKE_OK;
+			Object *firstFailureProducer = nullptr;
+			Int totalAssigned = 0;
+
+			for( Int k = 0; k < requestedCount; ++k )
+			{
+				Int bestIdx = -1;
+				for( size_t idx = 0; idx < producers.size(); ++idx )
+				{
+					Object *cand = producers[idx];
+					ProductionUpdateInterface *pu = cand->getProductionUpdateInterface();
+					if( pu == nullptr || projectedCount[idx] >= MAX_BUILD_QUEUE_BUTTONS )
+					{
+						if( firstFailure == CANMAKE_OK )
+						{
+							firstFailure = CANMAKE_QUEUE_FULL;
+							firstFailureProducer = cand;
+						}
+						continue;
+					}
+
+					CanMakeType cmt = TheBuildAssistant->canMakeUnit( cand, whatToBuild );
+					if( cmt != CANMAKE_OK )
+					{
+						if( firstFailure == CANMAKE_OK )
+						{
+							firstFailure = cmt;
+							firstFailureProducer = cand;
+						}
+						continue;
+					}
+
+					if( k > 0 && remainingMoney < unitCost )
+						continue;
+
+					if( bestIdx == -1 ||
+						projectedCount[idx] < projectedCount[bestIdx] ||
+						(projectedCount[idx] == projectedCount[bestIdx] && frontRemaining[idx] < frontRemaining[bestIdx]) )
+					{
+						bestIdx = (Int)idx;
+					}
+				}
+
+				if( bestIdx < 0 )
+					break;
+
+				assignedPerProducer[bestIdx]++;
+				projectedCount[bestIdx]++;
+				remainingMoney -= unitCost;
+				totalAssigned++;
+			}
+
+			if( totalAssigned == 0 )
+			{
+				if( firstFailure == CANMAKE_NO_MONEY )
+				{
+					TheEva->setShouldPlay(EVA_InsufficientFunds);
+					TheInGameUI->message( "GUI:NotEnoughMoneyToBuild" );
+				}
+				else if( firstFailure == CANMAKE_QUEUE_FULL )
+				{
+					TheInGameUI->message( "GUI:ProductionQueueFull" );
+				}
+				else if( firstFailure == CANMAKE_PARKING_PLACES_FULL )
+				{
+					TheInGameUI->message( "GUI:ParkingPlacesFull" );
+				}
+				else if( firstFailure == CANMAKE_MAXED_OUT_FOR_PLAYER )
+				{
+					TheInGameUI->message( "GUI:UnitMaxedOut" );
+				}
+				else if( firstFailure != CANMAKE_OK && firstFailureProducer )
+				{
+					DEBUG_CRASH( ("Cannot create '%s' because the factory object '%s' returns false for canMakeUnit",
+																	whatToBuild->getName().str(),
+																	firstFailureProducer->getTemplate()->getName().str()) );
+				}
+				break;
+			}
+
+			if( m_currContext != CB_CONTEXT_MULTI_SELECT && producers.size() == 1 )
+			{
+				ProductionUpdateInterface *pu = producers[0]->getProductionUpdateInterface();
+				if( pu == nullptr )
+					break;
+				for( Int n = 0; n < assignedPerProducer[0]; ++n )
+				{
+					ProductionID productionID = pu->requestUniqueUnitID();
+					GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_QUEUE_UNIT_CREATE );
+					msg->appendIntegerArgument( whatToBuild->getTemplateID() );
+					msg->appendIntegerArgument( productionID );
+				}
+			}
+			else
+			{
+				std::vector<ObjectID> savedSelection;
+				collectSelectedObjectIDs( savedSelection );
+
+				for( size_t idx = 0; idx < producers.size(); ++idx )
+				{
+					if( assignedPerProducer[idx] <= 0 )
+						continue;
+					ProductionUpdateInterface *pu = producers[idx]->getProductionUpdateInterface();
+					if( pu == nullptr )
+						continue;
+
+					emitLogicSelectSingle( producers[idx]->getID() );
+					for( Int n = 0; n < assignedPerProducer[idx]; ++n )
+					{
+						ProductionID productionID = pu->requestUniqueUnitID();
+						GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_QUEUE_UNIT_CREATE );
+						msg->appendIntegerArgument( whatToBuild->getTemplateID() );
+						msg->appendIntegerArgument( productionID );
+					}
+				}
+
+				if( !savedSelection.empty() )
+					emitLogicSelectionIDs( savedSelection );
+			}
 
 			break;
 
@@ -455,6 +817,12 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		//---------------------------------------------------------------------------------------------
 		case GUI_COMMAND_CANCEL_UNIT_BUILD:
 		{
+			if( isShiftDown )
+			{
+				cancelAllQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
+				break;
+			}
+
 			Int i;
 
 			// find out which index (i) in the queue represents the button clicked
@@ -478,8 +846,10 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 			// the the production ID to cancel
 			ProductionID productionIDToCancel = m_queueData[ i ].productionID;
 
-			// get the object that is the producer
-			Object *producer = obj;
+			// get the object that is the producer (supports multi-building queue entries)
+			Object *producer = (m_queueData[ i ].producerObjectID != INVALID_ID)
+				? TheGameLogic->findObjectByID( m_queueData[ i ].producerObjectID )
+				: obj;
 			if( producer == nullptr )
 				break;
 
@@ -487,9 +857,24 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 			if( !producer->isLocallyControlled() )
 				break;
 
-			// send a message to cancel that particular production entry
-			GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_CANCEL_UNIT_CREATE );
-			msg->appendIntegerArgument( productionIDToCancel );
+			if( m_currContext == CB_CONTEXT_MULTI_SELECT || producer != obj )
+			{
+				std::vector<ObjectID> savedSelection;
+				collectSelectedObjectIDs( savedSelection );
+				emitLogicSelectSingle( producer->getID() );
+
+				GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_CANCEL_UNIT_CREATE );
+				msg->appendIntegerArgument( productionIDToCancel );
+
+				if( !savedSelection.empty() )
+					emitLogicSelectionIDs( savedSelection );
+			}
+			else
+			{
+				// send a message to cancel that particular production entry
+				GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_CANCEL_UNIT_CREATE );
+				msg->appendIntegerArgument( productionIDToCancel );
+			}
 
 			break;
 
@@ -501,8 +886,63 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 			const UpgradeTemplate *upgradeT = commandButton->getUpgradeTemplate();
 			DEBUG_ASSERTCRASH( upgradeT, ("Undefined upgrade '%s' in player upgrade command", "UNKNOWN") );
 
+			if( isRightClick )
+			{
+				if( upgradeT == nullptr )
+					break;
+				std::vector<Object *> producers;
+				collectSelectedProducers( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, producers );
+				std::vector<QueuedCancelItem> items;
+				for( size_t p = 0; p < producers.size(); ++p )
+				{
+					ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
+					if( !pu )
+						continue;
+					for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+					{
+						if( entry->getProductionType() == PRODUCTION_UPGRADE && entry->getProductionUpgrade() == upgradeT )
+						{
+							QueuedCancelItem item;
+							item.producerID = producers[p]->getID();
+							item.isUnit = FALSE;
+							item.productionID = (ProductionID)0;
+							item.upgradeT = upgradeT;
+							items.push_back( item );
+							if( !isShiftDown )
+								break;
+						}
+					}
+					if( !isShiftDown && !items.empty() )
+						break;
+				}
+				emitCancelItems( items, obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
+				break;
+			}
+
+			Object *targetObj = obj;
+			if( targetObj == nullptr && m_currContext == CB_CONTEXT_MULTI_SELECT )
+			{
+				const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+				if( selected )
+				{
+					for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+					{
+						Object *cand = (*it) ? (*it)->getObject() : nullptr;
+						if( cand && cand->isLocallyControlled() && !cand->isEffectivelyDead() )
+						{
+							ProductionUpdateInterface *pu = cand->getProductionUpdateInterface();
+							if( pu && pu->canQueueUpgrade( upgradeT ) == CANMAKE_OK )
+							{
+								targetObj = cand;
+								break;
+							}
+						}
+					}
+				}
+			}
+
 			// sanity
-			if( obj == nullptr || upgradeT == nullptr )
+			if( targetObj == nullptr || upgradeT == nullptr )
 				break;
 
 			// make sure the player can really make this
@@ -511,7 +951,7 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 				break;
 			}
 
-			ProductionUpdateInterface* pu = obj ? obj->getProductionUpdateInterface() : nullptr;
+			ProductionUpdateInterface* pu = targetObj->getProductionUpdateInterface();
 			if (pu != nullptr)
 			{
 				CanMakeType cmt = pu->canQueueUpgrade(upgradeT);
@@ -524,7 +964,7 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 
 			// send the message
 			GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_QUEUE_UPGRADE );
-			msg->appendObjectIDArgument( obj->getID() );
+			msg->appendObjectIDArgument( targetObj->getID() );
 			msg->appendIntegerArgument( upgradeT->getUpgradeNameKey() );
 
 			break;
@@ -540,11 +980,65 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 			if( upgradeT == nullptr )
 				break;
 
+			if( isRightClick )
+			{
+				std::vector<Object *> producers;
+				collectSelectedProducers( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, producers );
+				std::vector<QueuedCancelItem> items;
+				for( size_t p = 0; p < producers.size(); ++p )
+				{
+					ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
+					if( !pu )
+						continue;
+					for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+					{
+						if( entry->getProductionType() == PRODUCTION_UPGRADE && entry->getProductionUpgrade() == upgradeT )
+						{
+							QueuedCancelItem item;
+							item.producerID = producers[p]->getID();
+							item.isUnit = FALSE;
+							item.productionID = (ProductionID)0;
+							item.upgradeT = upgradeT;
+							items.push_back( item );
+							if( !isShiftDown )
+								break;
+						}
+					}
+					if( !isShiftDown && !items.empty() )
+						break;
+				}
+				emitCancelItems( items, obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
+				break;
+			}
+
+			if( m_currContext == CB_CONTEXT_MULTI_SELECT )
+			{
+				const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+				if( selected )
+				{
+					for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+					{
+						Object *cand = (*it) ? (*it)->getObject() : nullptr;
+						if( !cand || !cand->isLocallyControlled() || cand->isEffectivelyDead() )
+							continue;
+						if( cand->hasUpgrade( upgradeT ) || !cand->affectedByUpgrade( upgradeT ) )
+							continue;
+						if( TheUpgradeCenter->canAffordUpgrade( ThePlayerList->getLocalPlayer(), upgradeT, TRUE ) == FALSE )
+							break;
+						ProductionUpdateInterface* pu = cand->getProductionUpdateInterface();
+						if( pu && pu->canQueueUpgrade( upgradeT ) != CANMAKE_OK )
+							continue;
+						GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_QUEUE_UPGRADE );
+						msg->appendObjectIDArgument( cand->getID() );
+						msg->appendIntegerArgument( upgradeT->getUpgradeNameKey() );
+					}
+				}
+				break;
+			}
+
 			//Make sure the player can really make this
 			if( TheUpgradeCenter->canAffordUpgrade( ThePlayerList->getLocalPlayer(), upgradeT, TRUE ) == FALSE )
 			{
-				//Kris: Disabled because we can get a valid reason for not being able to afford the upgrade!
-				//TheInGameUI->message( "upgrade unsupported in commandprocessing." );
 				break;
 			}
 
@@ -579,6 +1073,12 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		//---------------------------------------------------------------------------------------------
 		case GUI_COMMAND_CANCEL_UPGRADE:
 		{
+			if( isShiftDown )
+			{
+				cancelAllQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
+				break;
+			}
+
 			Int i;
 
 			// find out which index (i) in the queue represents the button clicked
@@ -602,16 +1102,23 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 			// get the upgrade to cancel
 			const UpgradeTemplate *upgradeT = m_queueData[ i ].upgradeToResearch;
 
-			// get producer object (the thing driving our UI)
-			Object *producer = obj;
+			// get the object that is the producer (supports multi-building queue entries)
+			Object *producer = (m_queueData[ i ].producerObjectID != INVALID_ID)
+				? TheGameLogic->findObjectByID( m_queueData[ i ].producerObjectID )
+				: obj;
 
 			// sanity
-			if( upgradeT == nullptr || producer == nullptr )
+			if( upgradeT == nullptr || producer == nullptr || !producer->isLocallyControlled() )
 				break;
 
-			// send the message
-			GameMessage *msg = TheMessageStream->appendMessage( GameMessage::MSG_CANCEL_UPGRADE );
-			msg->appendIntegerArgument( upgradeT->getUpgradeNameKey() );
+			QueuedCancelItem item;
+			item.producerID = producer->getID();
+			item.isUnit = FALSE;
+			item.productionID = (ProductionID)0;
+			item.upgradeT = upgradeT;
+			std::vector<QueuedCancelItem> items;
+			items.push_back( item );
+			emitCancelItems( items, obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
 
 			break;
 

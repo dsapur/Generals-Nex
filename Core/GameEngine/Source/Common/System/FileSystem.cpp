@@ -51,6 +51,7 @@
 
 #include "Common/ArchiveFileSystem.h"
 #include "Common/GameAudio.h"
+#include "Common/GlobalData.h"
 #include "Common/LocalFileSystem.h"
 #include "Common/PerfTimer.h"
 
@@ -215,6 +216,19 @@ File*		FileSystem::openFile( const Char *filename, Int access, size_t bufferSize
 	Char keyBuffer[_MAX_PATH];
 	const Char* key = getFileExistKey(keyBuffer, ARRAY_SIZE(keyBuffer), filename);
 #endif
+
+	// When a mod is active, let mod-archived Data\Scripts\* override vanilla loose scripts on disk
+	// (matching GenLauncher's Data\Scripts\*.nope renaming behavior without mutating the install dir).
+	if (TheArchiveFileSystem != nullptr && !(access & File::WRITE) && TheGlobalData != nullptr &&
+		(TheGlobalData->m_modBIG.isNotEmpty() || TheGlobalData->m_modDir.isNotEmpty()) &&
+		(_strnicmp(filename, "Data\\Scripts\\", 13) == 0 || _strnicmp(filename, "Data/Scripts/", 13) == 0))
+	{
+		file = TheArchiveFileSystem->openFile(filename, 0, instance);
+		if (file != nullptr)
+		{
+			return file;
+		}
+	}
 
 	if ( TheLocalFileSystem != nullptr )
 	{

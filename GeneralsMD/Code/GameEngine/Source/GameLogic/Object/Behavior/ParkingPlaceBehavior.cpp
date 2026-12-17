@@ -904,6 +904,8 @@ void ParkingPlaceBehavior::setRallyPoint( const Coord3D *pos )
 {
 	m_heliRallyPointExists = TRUE;
 	m_heliRallyPoint.set( *pos );
+	m_rallyTargetID = INVALID_ID;
+	m_hasResolvedRallyPoint = FALSE;
 	// nothing
 }
 
@@ -912,7 +914,7 @@ const Coord3D* ParkingPlaceBehavior::getRallyPoint() const
 {
 	if( m_heliRallyPointExists )
 	{
-		return &m_heliRallyPoint;
+		return resolveRallyPoint(&m_heliRallyPoint);
 	}
 	return nullptr;
 }

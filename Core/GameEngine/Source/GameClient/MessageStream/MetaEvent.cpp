@@ -130,6 +130,7 @@ static const LookupListRec GameMessageMetaTypeNames[] =
 	{ "VIEW_TEAM8",																GameMessage::MSG_META_VIEW_TEAM8 },
 	{ "VIEW_TEAM9",																GameMessage::MSG_META_VIEW_TEAM9 },
 	{ "SELECT_MATCHING_UNITS",										GameMessage::MSG_META_SELECT_MATCHING_UNITS },
+	{ "SELECT_MATCHING_UNITS_ACROSS_MAP",						GameMessage::MSG_META_SELECT_MATCHING_UNITS_ACROSS_MAP },
 	{ "SELECT_NEXT_UNIT",													GameMessage::MSG_META_SELECT_NEXT_UNIT },
 	{ "SELECT_PREV_UNIT",													GameMessage::MSG_META_SELECT_PREV_UNIT },
 	{ "SELECT_NEXT_WORKER",												GameMessage::MSG_META_SELECT_NEXT_WORKER },
@@ -645,6 +646,13 @@ void MetaEventTranslator::onKeyPressed(GameMessageDisposition &disp, KeyState sy
 					break;
 				}
 
+				if (map->m_meta == GameMessage::MSG_META_SELECT_MATCHING_UNITS_ACROSS_MAP &&
+					(!TheInGameUI || TheInGameUI->getSelectCount() == 0))
+				{
+					// Leave W free for global build hotkeys when nothing is selected.
+					continue;
+				}
+
 				/*GameMessage *metaMsg =*/ TheMessageStream->appendMessage(map->m_meta);
 				//DEBUG_LOG(("Frame %d: MetaEventTranslator::translateGameMessage() normal: %s", TheGameLogic->getFrame(), findGameMessageNameByType(map->m_meta)));
 			}
@@ -926,6 +934,28 @@ void MetaMap::generateMetaMap()
 			map->m_category = CATEGORY_SELECTION;
 			map->m_description = TheGameText->FETCH_OR_SUBSTITUTE("GUI:SelectNextIdleWorkerDescription", L"Select the next idle worker");
 			map->m_displayName = TheGameText->FETCH_OR_SUBSTITUTE("GUI:SelectNextIdleWorker", L"Next Idle Worker");
+		}
+	}
+	{
+		MetaMapRec *map = getMetaMapRec(GameMessage::MSG_META_SELECT_MATCHING_UNITS_ACROSS_MAP);
+		if (map->m_key == MK_NONE) {
+			map->m_key = MK_W;
+			map->m_transition = DOWN;
+			map->m_modState = NONE;
+			map->m_usableIn = COMMANDUSABLE_GAME;
+			map->m_category = CATEGORY_SELECTION;
+			map->m_description = TheGameText->FETCH_OR_SUBSTITUTE("GUI:SelectMatchingAcrossMapDescription", L"Select all matching units or structures across the map");
+			map->m_displayName = TheGameText->FETCH_OR_SUBSTITUTE("GUI:SelectMatchingAcrossMap", L"Select Matching Across Map");
+		}
+	}
+	{
+		MetaMapRec *map = getMetaMapRec(GameMessage::MSG_META_SELECT_ALL);
+		if (map->m_key == MK_NONE) {
+			map->m_key = MK_Q;
+			map->m_transition = DOWN;
+			map->m_modState = NONE;
+			map->m_usableIn = COMMANDUSABLE_GAME;
+			map->m_category = CATEGORY_SELECTION;
 		}
 	}
 	{

@@ -56,7 +56,281 @@
 #include "GameClient/GameWindowManager.h"
 #include "GameClient/Keyboard.h"
 #include "GameClient/GameText.h"
+#include "GameClient/ControlBar.h"
+#include "GameClient/InGameUI.h"
+#include "GameClient/Drawable.h"
+#include "GameLogic/Object.h"
+#include "GameLogic/PartitionManager.h"
+#include "GameLogic/Module/ContainModule.h"
+#include "Common/ActionManager.h"
 #include "Common/AudioEventRTS.h"
+#include "Common/MessageStream.h"
+#include "Common/Player.h"
+#include "Common/PlayerList.h"
+#include <vector>
+#include <algorithm>
+
+namespace
+{
+struct SmartBoardContainer
+{
+	Object *obj;
+	ContainModuleInterface *contain;
+	Int remainingSlots;
+	Int priorityTier;
+};
+
+struct SmartBoardGroup
+{
+	ObjectID containerID;
+	std::vector<ObjectID> passengerIDs;
+};
+
+static Bool isBoardableContainer( const Object *obj, const ContainModuleInterface *contain )
+{
+	if( !obj || !contain )
+		return FALSE;
+	if( contain->isSpecialZeroSlotContainer() || contain->isSpecialOverlordStyleContainer() )
+		return FALSE;
+	// Infantry in mods like Zero Hour Enhanced use RiderChangeContain for weapon/equipment swaps, not passenger transport.
+	if( obj->isKindOf( KINDOF_INFANTRY ) && contain->isRiderChangeContain() )
+		return FALSE;
+	if( obj->isKindOf( KINDOF_TRANSPORT ) || obj->isKindOf( KINDOF_STRUCTURE ) ||
+		contain->isGarrisonable() || contain->isTunnelContain() || contain->isRiderChangeContain() )
+	{
+		return TRUE;
+	}
+	return FALSE;
+}
+
+static Bool tryExecuteSmartBoardHotkey()
+{
+	if( !TheInGameUI || !TheMessageStream || !TheActionManager || !ThePartitionManager || !ThePlayerList )
+		return FALSE;
+
+	Player *localPlayer = ThePlayerList->getLocalPlayer();
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	if( !localPlayer || !selected || selected->empty() )
+		return FALSE;
+
+	std::vector<Object *> selectedObjs;
+	std::vector<ObjectID> savedSelectionIDs;
+	std::vector<SmartBoardContainer> containers;
+	std::vector<Object *> passengers;
+	Bool hasInfantryPassenger = FALSE;
+
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		Drawable *draw = *it;
+		Object *obj = draw ? draw->getObject() : nullptr;
+		if( !obj || !obj->isLocallyControlled() || obj->isEffectivelyDead() )
+			continue;
+		if( obj->isKindOf( KINDOF_IGNORED_IN_GUI ) || obj->testStatus( OBJECT_STATUS_SOLD ) || obj->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) )
+			continue;
+
+		selectedObjs.push_back( obj );
+		savedSelectionIDs.push_back( obj->getID() );
+
+		ContainModuleInterface *contain = obj->getContain();
+		if( isBoardableContainer( obj, contain ) && !obj->isDisabledByType( DISABLED_SUBDUED ) )
+		{
+			const Int maxCap = contain->getContainMax();
+			const Int curUsed = (Int)contain->getContainCount() + contain->getExtraSlotsInUse();
+			const Int freeSlots = (maxCap > 0) ? (maxCap - curUsed) : 999;
+			if( freeSlots > 0 )
+			{
+				SmartBoardContainer sc;
+				sc.obj = obj;
+				sc.contain = contain;
+				sc.remainingSlots = freeSlots;
+				sc.priorityTier = obj->isKindOf( KINDOF_STRUCTURE ) ? 1 : 0;
+				containers.push_back( sc );
+			}
+		}
+
+		if( !obj->isKindOf( KINDOF_STRUCTURE ) && !obj->isKindOf( KINDOF_IMMOBILE ) && !obj->isContained() )
+		{
+			if( obj->isKindOf( KINDOF_INFANTRY ) )
+				hasInfantryPassenger = TRUE;
+			passengers.push_back( obj );
+		}
+	}
+
+	if( passengers.empty() )
+		return FALSE;
+
+	// If mixed squad has both carrier units (Humvee/Helix/BattleBus) and regular units/infantry,
+	// keep carriers acting as containers rather than trying to board each other.
+	const Bool skipCarrierAsPassenger = !containers.empty() || hasInfantryPassenger;
+
+	// Add nearby friendly/garrisonable containers within 650 units around the squad centroid as fallback.
+	Coord3D centroid = { 0.0f, 0.0f, 0.0f };
+	for( size_t i = 0; i < passengers.size(); ++i )
+	{
+		const Coord3D *pPos = passengers[i]->getPosition();
+		if( pPos )
+		{
+			centroid.x += pPos->x;
+			centroid.y += pPos->y;
+			centroid.z += pPos->z;
+		}
+	}
+	centroid.x /= (Real)passengers.size();
+	centroid.y /= (Real)passengers.size();
+	centroid.z /= (Real)passengers.size();
+
+	ObjectIterator *iter = ThePartitionManager->iterateObjectsInRange( &centroid, 650.0f, FROM_CENTER_2D, nullptr, ITER_SORTED_NEAR_TO_FAR );
+	if( iter )
+	{
+		MemoryPoolObjectHolder holder( iter );
+		for( Object *cand = iter->first(); cand; cand = iter->next() )
+		{
+			if( cand->isEffectivelyDead() || cand->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+				continue;
+			if( cand->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) || cand->testStatus( OBJECT_STATUS_SOLD ) )
+				continue;
+			if( cand->isDisabledByType( DISABLED_SUBDUED ) )
+				continue;
+
+			ContainModuleInterface *contain = cand->getContain();
+			if( !isBoardableContainer( cand, contain ) )
+				continue;
+
+			const Int maxCap = contain->getContainMax();
+			const Int curUsed = (Int)contain->getContainCount() + contain->getExtraSlotsInUse();
+			const Int freeSlots = (maxCap > 0) ? (maxCap - curUsed) : 999;
+			if( freeSlots <= 0 )
+				continue;
+
+			Bool alreadyInList = FALSE;
+			for( size_t c = 0; c < containers.size(); ++c )
+			{
+				if( containers[c].obj == cand )
+				{
+					alreadyInList = TRUE;
+					break;
+				}
+			}
+			if( alreadyInList )
+				continue;
+
+			const Bool sameOwner = (cand->getControllingPlayer() == localPlayer);
+			if( !sameOwner && !contain->isGarrisonable() )
+				continue;
+
+			Int tier = 5;
+			if( sameOwner && !cand->isKindOf( KINDOF_STRUCTURE ) && !contain->isHealContain() )
+				tier = 2;
+			else if( sameOwner && cand->isKindOf( KINDOF_STRUCTURE ) )
+				tier = 3;
+			else if( contain->isGarrisonable() )
+				tier = 4;
+
+			SmartBoardContainer sc;
+			sc.obj = cand;
+			sc.contain = contain;
+			sc.remainingSlots = freeSlots;
+			sc.priorityTier = tier;
+			containers.push_back( sc );
+		}
+	}
+
+	if( containers.empty() )
+		return FALSE;
+
+	std::vector<SmartBoardGroup> groups;
+	for( size_t i = 0; i < passengers.size(); ++i )
+	{
+		Object *p = passengers[i];
+		if( skipCarrierAsPassenger && isBoardableContainer( p, p->getContain() ) )
+			continue;
+
+		Int slotCost = p->getTransportSlotCount();
+		if( slotCost <= 0 )
+			slotCost = 1;
+
+		const Coord3D *pPos = p->getPosition();
+		if( !pPos )
+			continue;
+
+		Int bestIdx = -1;
+		Real bestScore = 1e30f;
+		for( size_t c = 0; c < containers.size(); ++c )
+		{
+			SmartBoardContainer &sc = containers[c];
+			if( sc.obj == p || sc.remainingSlots < slotCost )
+				continue;
+			if( p->getRelationship( sc.obj ) == ENEMIES )
+				continue;
+			if( !sc.contain->isValidContainerFor( p, TRUE ) )
+				continue;
+			if( !TheActionManager->canEnterObject( p, sc.obj, CMD_FROM_PLAYER, CHECK_CAPACITY ) )
+				continue;
+
+			const Coord3D *cPos = sc.obj->getPosition();
+			if( !cPos )
+				continue;
+			const Real dx = pPos->x - cPos->x;
+			const Real dy = pPos->y - cPos->y;
+			const Real score = (Real)sc.priorityTier * 100000000.0f + (dx * dx + dy * dy);
+			if( score < bestScore )
+			{
+				bestScore = score;
+				bestIdx = (Int)c;
+			}
+		}
+
+		if( bestIdx >= 0 )
+		{
+			containers[bestIdx].remainingSlots -= slotCost;
+			const ObjectID cid = containers[bestIdx].obj->getID();
+			Bool merged = FALSE;
+			for( size_t g = 0; g < groups.size(); ++g )
+			{
+				if( groups[g].containerID == cid )
+				{
+					groups[g].passengerIDs.push_back( p->getID() );
+					merged = TRUE;
+					break;
+				}
+			}
+			if( !merged )
+			{
+				SmartBoardGroup grp;
+				grp.containerID = cid;
+				grp.passengerIDs.push_back( p->getID() );
+				groups.push_back( grp );
+			}
+		}
+	}
+
+	if( groups.empty() )
+		return FALSE;
+
+	for( size_t g = 0; g < groups.size(); ++g )
+	{
+		GameMessage *selBatch = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+		selBatch->appendBooleanArgument( TRUE );
+		for( size_t k = 0; k < groups[g].passengerIDs.size(); ++k )
+			selBatch->appendObjectIDArgument( groups[g].passengerIDs[k] );
+
+		GameMessage *enterMsg = TheMessageStream->appendMessage( GameMessage::MSG_ENTER );
+		enterMsg->appendObjectIDArgument( INVALID_ID );
+		enterMsg->appendObjectIDArgument( groups[g].containerID );
+	}
+
+	GameMessage *restoreSel = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+	restoreSel->appendBooleanArgument( TRUE );
+	for( size_t s = 0; s < savedSelectionIDs.size(); ++s )
+		restoreSel->appendObjectIDArgument( savedSelectionIDs[s] );
+
+	AudioEventRTS buttonClick( "GUIClick" );
+	if( TheAudio )
+		TheAudio->addAudioEvent( &buttonClick );
+
+	return TRUE;
+}
+}
 //-----------------------------------------------------------------------------
 // DEFINES ////////////////////////////////////////////////////////////////////
 //-----------------------------------------------------------------------------
@@ -83,8 +357,50 @@ GameMessageDisposition HotKeyTranslator::translateGameMessage(const GameMessage 
 		uKey.concat(printableKey);
 		AsciiString aKey;
 		aKey.translate(uKey);
-		if(TheHotKeyManager && TheHotKeyManager->executeHotKey(aKey))
+		if( aKey.compareNoCase("e") == 0 &&
+			TheInGameUI &&
+			TheInGameUI->getSelectCount() > 0 &&
+			TheInGameUI->areSelectedObjectsControllable() &&
+			tryExecuteSmartBoardHotkey() )
+		{
 			disp = DESTROY_MESSAGE;
+		}
+		else if(TheHotKeyManager && TheHotKeyManager->executeHotKey(aKey))
+		{
+			disp = DESTROY_MESSAGE;
+		}
+		else if( aKey.compareNoCase("a") == 0 &&
+				 TheInGameUI && TheControlBar &&
+				 TheInGameUI->getSelectCount() > 0 &&
+				 TheInGameUI->areSelectedObjectsControllable() )
+		{
+			Bool hasMobileUnit = FALSE;
+			const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+			for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+			{
+				const Drawable *draw = *it;
+				const Object *obj = draw ? draw->getObject() : nullptr;
+				if( obj && !obj->isKindOf(KINDOF_STRUCTURE) )
+				{
+					hasMobileUnit = TRUE;
+					break;
+				}
+			}
+
+			if( hasMobileUnit )
+			{
+				const CommandButton *attackMoveBtn = TheControlBar->findAttackMoveCommandButton();
+				if( attackMoveBtn )
+				{
+					TheInGameUI->placeBuildAvailable( nullptr, nullptr );
+					TheInGameUI->setGUICommand( attackMoveBtn );
+					AudioEventRTS buttonClick("GUIClick");
+					if( TheAudio )
+						TheAudio->addAudioEvent( &buttonClick );
+					disp = DESTROY_MESSAGE;
+				}
+			}
+		}
 	}
 	return disp;
 }

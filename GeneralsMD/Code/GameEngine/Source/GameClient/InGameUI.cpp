@@ -77,6 +77,7 @@
 
 #include "GameLogic/AIGuard.h"
 #include "GameLogic/Weapon.h"
+#include "GameLogic/WeaponSet.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/GameLogic.h"
 #include "GameLogic/PartitionManager.h"
@@ -199,6 +200,8 @@ struct MatchingUnitSelectionData
 	const ThingTemplate *templateToSelect;
 	DrawableList newlySelectedDrawables;
 	Bool isCarBomb;
+	Bool includeStructures;
+	Bool includeUnderConstruction;
 };
 // ------------------------------------------------------------------------------------------------
 static Bool similarUnitSelection( Drawable *test, void *userData )
@@ -214,18 +217,36 @@ static Bool similarUnitSelection( Drawable *test, void *userData )
 		if (!object)
 			return FALSE;
 
-		Bool isEquivalent = object->getTemplate()->isEquivalentTo( selectedType );
+		const ThingTemplate *objTemplate = object->getTemplate();
+		Bool isEquivalent = objTemplate && objTemplate->isEquivalentTo( selectedType );
+		if( !isEquivalent && objTemplate && selectedType &&
+			objTemplate->isKindOf( KINDOF_STRUCTURE ) == selectedType->isKindOf( KINDOF_STRUCTURE ) )
+		{
+			const Image *iconA = objTemplate->getButtonImage() ? objTemplate->getButtonImage() : objTemplate->getSelectedPortraitImage();
+			const Image *iconB = selectedType->getButtonImage() ? selectedType->getButtonImage() : selectedType->getSelectedPortraitImage();
+			if( iconA && iconA == iconB && !objTemplate->getDisplayName().isEmpty() && objTemplate->getDisplayName() == selectedType->getDisplayName() )
+				isEquivalent = TRUE;
+		}
 		if( data->isCarBomb && !isEquivalent && object->testStatus( OBJECT_STATUS_IS_CARBOMB ) )
 		{
 			isEquivalent = TRUE;
 		}
+
+		// Allow AoE2-style multi-selection of matching structures when a structure template is being matched.
+		const Bool canMultiSelect = object->isMassSelectable() ||
+			(data->includeStructures &&
+			 object->isKindOf( KINDOF_STRUCTURE ) &&
+			 object->isSelectable() &&
+			 !object->isEffectivelyDead() &&
+			 !object->getStatusBits().test( OBJECT_STATUS_SOLD ) &&
+			 (data->includeUnderConstruction || !object->getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION )));
 
 		// only select objects if not already selected
 		if( object && isEquivalent &&
 			  object->isLocallyControlled() &&
 				!object->isContained() &&
 				!( object->getDrawable()->isSelected() ) &&
-				object->isMassSelectable() && // And only if they can be multiply selected. (otherwise the drawable will be, but the object will not be)
+				canMultiSelect && // And only if they can be multiply selected. (otherwise the drawable will be, but the object will not be)
 				!object->isOffMap()
 				)
 		{
@@ -1257,6 +1278,121 @@ InGameUI::InGameUI()
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
+// Defense tower range decal indicator (selected defense structures + placement preview)
+//-------------------------------------------------------------------------------------------------
+namespace
+{
+	struct DefenseRangeDecalEntry
+	{
+		ObjectID objectID;
+		Real radius;
+		Coord3D pos;
+		RadiusDecal *decal;
+	};
+
+	static std::vector<DefenseRangeDecalEntry> s_defenseRangeDecals;
+	static Bool s_defensePlaceDecalActive = FALSE;
+	static const ThingTemplate *s_defensePlaceTemplate = nullptr;
+	static Real s_defensePlaceRadius = 0.0f;
+	static RadiusDecal *s_defensePlaceDecal = nullptr;
+
+	void clearDefenseRangeDecals()
+	{
+		for( size_t i = 0; i < s_defenseRangeDecals.size(); ++i )
+		{
+			if( s_defenseRangeDecals[i].decal )
+			{
+				s_defenseRangeDecals[i].decal->clear();
+				delete s_defenseRangeDecals[i].decal;
+			}
+		}
+		s_defenseRangeDecals.clear();
+
+		if( s_defensePlaceDecal )
+		{
+			s_defensePlaceDecal->clear();
+			delete s_defensePlaceDecal;
+			s_defensePlaceDecal = nullptr;
+		}
+		s_defensePlaceDecalActive = FALSE;
+		s_defensePlaceTemplate = nullptr;
+		s_defensePlaceRadius = 0.0f;
+	}
+
+	Real computeTemplateDefenseRange( const ThingTemplate *tt )
+	{
+		if( !tt || !tt->isKindOf( KINDOF_STRUCTURE ) )
+			return 0.0f;
+
+		WeaponSetFlags defaultFlags;
+		const WeaponTemplateSet *wts = tt->findWeaponTemplateSet( defaultFlags );
+		Real maxWeaponRange = 0.0f;
+
+		if( wts )
+		{
+			for( Int slot = 0; slot < WEAPONSLOT_COUNT; ++slot )
+			{
+				const WeaponTemplate *wt = wts->getNth( (WeaponSlotType)slot );
+				if( wt )
+				{
+					const Real r = wt->getUnmodifiedAttackRange();
+					if( r > maxWeaponRange )
+						maxWeaponRange = r;
+				}
+			}
+		}
+
+		if( maxWeaponRange <= 0.0f )
+		{
+			const WeaponTemplateSetVector &sets = tt->getWeaponTemplateSets();
+			for( size_t i = 0; i < sets.size(); ++i )
+			{
+				for( Int slot = 0; slot < WEAPONSLOT_COUNT; ++slot )
+				{
+					const WeaponTemplate *wt = sets[i].getNth( (WeaponSlotType)slot );
+					if( wt )
+					{
+						const Real r = wt->getUnmodifiedAttackRange();
+						if( r > maxWeaponRange )
+							maxWeaponRange = r;
+					}
+				}
+			}
+		}
+
+		if( maxWeaponRange <= 0.0f )
+			return 0.0f;
+
+		return maxWeaponRange + tt->getTemplateGeometryInfo().getBoundingCircleRadius();
+	}
+
+	Real computeObjectDefenseRange( const Object *obj )
+	{
+		if( !obj || !obj->isKindOf( KINDOF_STRUCTURE ) )
+			return 0.0f;
+		if( obj->isEffectivelyDead() || obj->testStatus( OBJECT_STATUS_SOLD ) )
+			return 0.0f;
+
+		Real maxWeaponRange = 0.0f;
+		for( Int slot = 0; slot < WEAPONSLOT_COUNT; ++slot )
+		{
+			const Weapon *w = obj->getWeaponInWeaponSlot( (WeaponSlotType)slot );
+			if( w )
+			{
+				const Real r = w->getAttackRange( obj );
+				if( r > maxWeaponRange )
+					maxWeaponRange = r;
+			}
+		}
+
+		if( maxWeaponRange <= 0.0f )
+			return 0.0f;
+
+		return maxWeaponRange + obj->getGeometryInfo().getBoundingCircleRadius();
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
 InGameUI::~InGameUI()
 {
 	delete TheControlBar;
@@ -1288,6 +1424,7 @@ InGameUI::~InGameUI()
 	// clear world animations
 	clearWorldAnimations();
 	resetIdleWorker();
+	clearDefenseRangeDecals();
 
 	destroyReplayControl();
 	destroyControlBar();
@@ -2086,6 +2223,150 @@ void InGameUI::update()
 
 	updateIdleWorker();
 
+	// Update defense tower ground range decals (selected defense structures + placement preview).
+	do
+	{
+		RadiusDecalTemplate *decalTemplate = nullptr;
+		if( m_radiusCursors[ RADIUSCURSOR_ATTACK_CONTINUE_AREA ].valid() )
+			decalTemplate = &m_radiusCursors[ RADIUSCURSOR_ATTACK_CONTINUE_AREA ];
+		else if( m_radiusCursors[ RADIUSCURSOR_GUARD_AREA ].valid() )
+			decalTemplate = &m_radiusCursors[ RADIUSCURSOR_GUARD_AREA ];
+
+		Player *localPlayer = ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+		if( !decalTemplate || !localPlayer )
+		{
+			clearDefenseRangeDecals();
+			break;
+		}
+
+		// 1. Placement preview range ring (when placing a defense structure).
+		Real placeRange = m_pendingPlaceType ? computeTemplateDefenseRange( m_pendingPlaceType ) : 0.0f;
+		if( placeRange > 0.0f && m_placeIcon && m_placeIcon[0] )
+		{
+			const Coord3D *placePos = m_placeIcon[0]->getPosition();
+			if( placePos )
+			{
+				if( !s_defensePlaceDecalActive || s_defensePlaceTemplate != m_pendingPlaceType ||
+					fabsf( s_defensePlaceRadius - placeRange ) > 0.5f )
+				{
+					if( s_defensePlaceDecal )
+					{
+						s_defensePlaceDecal->clear();
+					}
+					else
+					{
+						s_defensePlaceDecal = new RadiusDecal;
+					}
+					decalTemplate->createRadiusDecal( *placePos, placeRange, localPlayer, *s_defensePlaceDecal );
+					s_defensePlaceDecalActive = TRUE;
+					s_defensePlaceTemplate = m_pendingPlaceType;
+					s_defensePlaceRadius = placeRange;
+				}
+				else if( s_defensePlaceDecal && !s_defensePlaceDecal->isEmpty() )
+				{
+					s_defensePlaceDecal->setPosition( *placePos );
+					s_defensePlaceDecal->update();
+				}
+			}
+		}
+		else if( s_defensePlaceDecalActive )
+		{
+			if( s_defensePlaceDecal )
+			{
+				s_defensePlaceDecal->clear();
+				delete s_defensePlaceDecal;
+				s_defensePlaceDecal = nullptr;
+			}
+			s_defensePlaceDecalActive = FALSE;
+			s_defensePlaceTemplate = nullptr;
+			s_defensePlaceRadius = 0.0f;
+		}
+
+		// 2. Selected defense tower range rings.
+		struct DesiredTowerDecal
+		{
+			ObjectID id;
+			Real radius;
+			Coord3D pos;
+		};
+		std::vector<DesiredTowerDecal> desired;
+		const DrawableList *selected = getAllSelectedDrawables();
+		if( selected )
+		{
+			for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+			{
+				const Drawable *d = *it;
+				const Object *obj = d ? d->getObject() : nullptr;
+				if( !obj )
+					continue;
+				const Real range = computeObjectDefenseRange( obj );
+				if( range <= 0.0f )
+					continue;
+				const Coord3D *pos = obj->getPosition();
+				if( !pos )
+					continue;
+				DesiredTowerDecal entry;
+				entry.id = obj->getID();
+				entry.radius = range;
+				entry.pos = *pos;
+				desired.push_back( entry );
+				if( desired.size() >= 64 )
+					break;
+			}
+		}
+
+		Bool needsRebuild = (desired.size() != s_defenseRangeDecals.size());
+		if( !needsRebuild )
+		{
+			for( size_t i = 0; i < desired.size(); ++i )
+			{
+				if( desired[i].id != s_defenseRangeDecals[i].objectID ||
+					fabsf( desired[i].radius - s_defenseRangeDecals[i].radius ) > 0.5f ||
+					fabsf( desired[i].pos.x - s_defenseRangeDecals[i].pos.x ) > 0.5f ||
+					fabsf( desired[i].pos.y - s_defenseRangeDecals[i].pos.y ) > 0.5f )
+				{
+					needsRebuild = TRUE;
+					break;
+				}
+			}
+		}
+
+		if( needsRebuild )
+		{
+			for( size_t i = 0; i < s_defenseRangeDecals.size(); ++i )
+			{
+				if( s_defenseRangeDecals[i].decal )
+				{
+					s_defenseRangeDecals[i].decal->clear();
+					delete s_defenseRangeDecals[i].decal;
+				}
+			}
+			s_defenseRangeDecals.clear();
+			s_defenseRangeDecals.reserve( desired.size() );
+			for( size_t i = 0; i < desired.size(); ++i )
+			{
+				DefenseRangeDecalEntry rec;
+				rec.objectID = desired[i].id;
+				rec.radius = desired[i].radius;
+				rec.pos = desired[i].pos;
+				rec.decal = new RadiusDecal;
+				decalTemplate->createRadiusDecal( desired[i].pos, desired[i].radius, localPlayer, *rec.decal );
+				s_defenseRangeDecals.push_back( rec );
+			}
+		}
+		else
+		{
+			for( size_t i = 0; i < s_defenseRangeDecals.size(); ++i )
+			{
+				if( s_defenseRangeDecals[i].decal && !s_defenseRangeDecals[i].decal->isEmpty() )
+				{
+					s_defenseRangeDecals[i].decal->setPosition( desired[i].pos );
+					s_defenseRangeDecals[i].decal->update();
+				}
+			}
+		}
+	} while( FALSE );
+
 	// update any random window layout that so requests
 	for (std::list<WindowLayout *>::iterator it = m_windowLayouts.begin(); it != m_windowLayouts.end(); ++it)
 	{
@@ -2209,6 +2490,7 @@ void InGameUI::reset()
 	clearFloatingText();
 	clearWorldAnimations();
 	resetIdleWorker();
+	clearDefenseRangeDecals();
 	// clear hint lists
 	for( i = 0; i < MAX_MOVE_HINTS; i++ )
 	{
@@ -2998,7 +3280,7 @@ void InGameUI::createCommandHint( const GameMessage *msg )
 						setMouseCursor( Mouse::GENERIC_INVALID );
 						break;
 					case GameMessage::MSG_SET_RALLY_POINT_HINT:
-						if ( !drawSelectable )
+						if ( !drawSelectable || TheGlobalData->m_useAlternateMouse )
 							setMouseCursor( Mouse::SET_RALLY_POINT );
 						else
 							setMouseCursor( Mouse::SELECTING );
@@ -5100,6 +5382,8 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 	//std::set<AsciiString> drawableList;
 	std::set<const ThingTemplate*> drawableList;
 	Bool carBomb = FALSE;
+	Bool hasStructure = FALSE;
+	Bool includeUnderConstruction = FALSE;
 
 	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
 	{
@@ -5112,6 +5396,14 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 			if( draw->getObject()->testStatus( OBJECT_STATUS_IS_CARBOMB ) )
 			{
 				carBomb = TRUE;
+			}
+			if( draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+			{
+				hasStructure = TRUE;
+				if( draw->getObject()->getStatusBits().test( OBJECT_STATUS_UNDER_CONSTRUCTION ) )
+				{
+					includeUnderConstruction = TRUE;
+				}
 			}
 		}
 	}
@@ -5133,6 +5425,8 @@ Int InGameUI::selectMatchingAcrossRegion( IRegion2D *region )
 
 		data.templateToSelect = templateName;
 		data.isCarBomb        = carBomb;
+		data.includeStructures = hasStructure && templateName->isKindOf( KINDOF_STRUCTURE );
+		data.includeUnderConstruction = includeUnderConstruction;
 		if (region)
 			newSelectionCount +=TheTacticalView->iterateDrawablesInRegion(region, similarUnitSelection, (void *)&data);
 		else
@@ -5248,11 +5542,19 @@ Int InGameUI::selectAllUnitsByTypeAcrossMap(KindOfMaskType mustBeSet, KindOfMask
 	}
 	else if (numSelected == 0)
 	{
-		Drawable *draw = getFirstSelectedDrawable();
-		if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+		if (getSelectCount() == 0)
 		{
-			UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+			UnicodeString msgStr = TheGameText->fetch( "GUI:NothingSelected" );
 			message( msgStr );
+		}
+		else
+		{
+			Drawable *draw = getFirstSelectedDrawable();
+			if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+			{
+				UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+				message( msgStr );
+			}
 		}
 	}
 	else
@@ -5277,11 +5579,19 @@ Int InGameUI::selectMatchingAcrossMap()
 	}
 	else if (numSelected == 0)
 	{
-		Drawable *draw = getFirstSelectedDrawable();
-		if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+		if (getSelectCount() == 0)
 		{
-			UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+			UnicodeString msgStr = TheGameText->fetch( "GUI:NothingSelected" );
 			message( msgStr );
+		}
+		else
+		{
+			Drawable *draw = getFirstSelectedDrawable();
+			if( !draw || !draw->getObject() || !draw->getObject()->isKindOf( KINDOF_STRUCTURE ) )
+			{
+				UnicodeString msgStr = TheGameText->fetch( "GUI:SelectedAcrossMap" );
+				message( msgStr );
+			}
 		}
 	}
 	else

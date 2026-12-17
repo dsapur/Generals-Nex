@@ -467,6 +467,12 @@ void GameTextManager::stripSpaces ( WideChar *string )
 // GameTextManager::removeLeadingAndTrailing
 //============================================================================
 
+static inline Bool isAsciiSpace(Char ch)
+{
+	const UnsignedByte u = (UnsignedByte)ch;
+	return u == ' ' || u == '\t' || u == '\r' || u == '\n' || u == '\v' || u == '\f';
+}
+
 void GameTextManager::removeLeadingAndTrailing ( Char *buffer )
 {
 	Char *first, *ptr;
@@ -474,7 +480,7 @@ void GameTextManager::removeLeadingAndTrailing ( Char *buffer )
 
 	ptr = first = buffer;
 
-	while ( (ch = *first) != 0 && iswspace ( ch ))
+	while ( (ch = *first) != 0 && isAsciiSpace ( ch ))
 	{
 			first++;
 	}
@@ -483,7 +489,7 @@ void GameTextManager::removeLeadingAndTrailing ( Char *buffer )
 
 	ptr -= 2;
 
-	while ( (ptr > buffer) && (ch = *ptr) != 0 && iswspace ( ch ) )
+	while ( (ptr > buffer) && (ch = *ptr) != 0 && isAsciiSpace ( ch ) )
 	{
 		ptr--;
 	}
@@ -552,7 +558,7 @@ void GameTextManager::readToEndOfQuote( File *file, Char *in, Char *out, Char *w
 			slash = FALSE;
 		}
 
-		if ( iswspace ( ch ))
+		if ( isAsciiSpace ( ch ))
 		{
 			ch = ' ';
 		}
@@ -589,7 +595,7 @@ void GameTextManager::readToEndOfQuote( File *file, Char *in, Char *out, Char *w
 		{
 
 			case 0:
-				if ( iswspace ( ch ) || ch == '=' )
+				if ( isAsciiSpace ( ch ) || ch == '=' )
 				{
 					break;
 				}
@@ -776,13 +782,37 @@ void GameTextManager::translateCopy( WideChar *outbuf, Char *inbuf )
 					break;
 
 				default:
-					*outbuf++ = *inbuf & 0x00FF;
+					*outbuf++ = (UnsignedByte)*inbuf;
 					break;
 			}
 		}
 		else if( *inbuf != '\\' )
 		{
-			*outbuf++ = *inbuf & 0x00FF;
+			const UnsignedByte b0 = (UnsignedByte)inbuf[0];
+			if (b0 < 0x80)
+			{
+				*outbuf++ = b0;
+			}
+			else if ((b0 & 0xE0) == 0xC0 && ((UnsignedByte)inbuf[1] & 0xC0) == 0x80)
+			{
+				const UnsignedInt cp = ((b0 & 0x1F) << 6) | ((UnsignedByte)inbuf[1] & 0x3F);
+				*outbuf++ = (WideChar)cp;
+				inbuf += 1;
+			}
+			else if ((b0 & 0xF0) == 0xE0 &&
+				((UnsignedByte)inbuf[1] & 0xC0) == 0x80 &&
+				((UnsignedByte)inbuf[2] & 0xC0) == 0x80)
+			{
+				const UnsignedInt cp = ((b0 & 0x0F) << 12) |
+					(((UnsignedByte)inbuf[1] & 0x3F) << 6) |
+					((UnsignedByte)inbuf[2] & 0x3F);
+				*outbuf++ = (WideChar)cp;
+				inbuf += 2;
+			}
+			else
+			{
+				*outbuf++ = b0;
+			}
 		}
 		else
 			slash = TRUE;

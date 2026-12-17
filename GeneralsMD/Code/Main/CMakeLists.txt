@@ -24,7 +24,7 @@ target_link_libraries(z_generals PRIVATE
 )
 
 if(MSVC)
-    target_link_options(z_generals PRIVATE "/NODEFAULTLIB:libci.lib")
+    target_link_options(z_generals PRIVATE "/NODEFAULTLIB:libci.lib" "/LARGEADDRESSAWARE")
 endif()
 
 target_include_directories(z_generals PRIVATE

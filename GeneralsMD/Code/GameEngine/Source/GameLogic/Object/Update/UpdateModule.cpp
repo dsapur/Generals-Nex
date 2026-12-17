@@ -31,6 +31,7 @@
 #include "PreRTS.h"
 #include "Common/Xfer.h"
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Object.h"
 #include "GameLogic/Module/UpdateModule.h"
 
 
@@ -178,6 +179,28 @@ void UpdateModule::xfer( Xfer *xfer )
 		m_indexInLogic = -1;
 	}
 
+}
+
+// ------------------------------------------------------------------------------------------------
+const Coord3D *ExitInterface::resolveRallyPoint( const Coord3D *fallbackPos ) const
+{
+	if (m_rallyTargetID != INVALID_ID && TheGameLogic)
+	{
+		const Object *targetObj = TheGameLogic->findObjectByID(m_rallyTargetID);
+		if (targetObj && !targetObj->isEffectivelyDead() && !targetObj->isDestroyed() && !targetObj->isOffMap())
+		{
+			const Object *posObj = (targetObj->isContained() && targetObj->getContainedBy())
+				? targetObj->getContainedBy()
+				: targetObj;
+			m_resolvedRallyPoint = *posObj->getPosition();
+			m_hasResolvedRallyPoint = TRUE;
+			return &m_resolvedRallyPoint;
+		}
+		m_rallyTargetID = INVALID_ID;
+	}
+	if (m_hasResolvedRallyPoint)
+		return &m_resolvedRallyPoint;
+	return fallbackPos;
 }
 
 // ------------------------------------------------------------------------------------------------

@@ -534,11 +534,87 @@ void ControlBar::resetBuildQueueData()
 
 		m_queueData[ i ].control = nullptr;
 		m_queueData[ i ].type = PRODUCTION_INVALID;
+		m_queueData[ i ].producerObjectID = INVALID_ID;
 		m_queueData[ i ].productionID = PRODUCTIONID_INVALID;
 		m_queueData[ i ].upgradeToResearch = nullptr;
 
 	}
 
+}
+
+namespace
+{
+void initBuildQueueSlotWindows( GameWindow *buildQueueParent, GameWindow *outControls[MAX_BUILD_QUEUE_BUTTONS] )
+{
+	static NameKeyType buildQueueIDs[ MAX_BUILD_QUEUE_BUTTONS ];
+	static Bool idsInitialized = FALSE;
+	if( idsInitialized == FALSE )
+	{
+		AsciiString buttonName;
+		for( Int i = 0; i < MAX_BUILD_QUEUE_BUTTONS; i++ )
+		{
+			buttonName.format( "ControlBar.wnd:ButtonQueue%02d", i + 1 );
+			buildQueueIDs[ i ] = TheNameKeyGenerator->nameToKey( buttonName );
+		}
+		idsInitialized = TRUE;
+	}
+
+	for( Int i = 0; i < MAX_BUILD_QUEUE_BUTTONS; i++ )
+	{
+		GameWindow *win = TheWindowManager->winGetWindowFromId( buildQueueParent, buildQueueIDs[ i ] );
+		outControls[ i ] = win;
+		if( win )
+		{
+			win->winEnable( FALSE );
+			win->winClearStatus( WIN_STATUS_USE_OVERLAY_STATES | WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_RIGHT_CLICK );
+			GadgetButtonSetText( win, L"" );
+			GadgetButtonDrawOverlayImage( win, nullptr );
+		}
+	}
+}
+}
+
+//-------------------------------------------------------------------------------------------------
+//-------------------------------------------------------------------------------------------------
+void ControlBar::fillBuildQueueSlot( Int windowIndex, Object *producer, const ProductionEntry *production,
+									  const CommandButton *cancelUnitCommand, const CommandButton *cancelUpgradeCommand )
+{
+	if( windowIndex < 0 || windowIndex >= MAX_BUILD_QUEUE_BUTTONS || !producer || !production )
+		return;
+	GameWindow *slotWin = m_queueData[ windowIndex ].control;
+	if( !slotWin )
+		return;
+
+	m_queueData[ windowIndex ].producerObjectID = producer->getID();
+
+	if( production->getProductionType() == PRODUCTION_UNIT )
+	{
+		setControlCommand( slotWin, cancelUnitCommand );
+		m_queueData[ windowIndex ].type = PRODUCTION_UNIT;
+		m_queueData[ windowIndex ].productionID = production->getProductionID();
+
+		slotWin->winEnable( TRUE );
+		slotWin->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES | WIN_STATUS_RIGHT_CLICK );
+		slotWin->winClearStatus( WIN_STATUS_SHORTCUT_BUTTON );
+		GadgetButtonSetText( slotWin, L"" );
+		GadgetButtonSetEnabledImage( slotWin, production->getProductionObject()->getButtonImage() );
+
+		const Image *vetImage = calculateVeterancyOverlayForThing( production->getProductionObject() );
+		GadgetButtonDrawOverlayImage( slotWin, vetImage );
+	}
+	else
+	{
+		const UpgradeTemplate *ut = production->getProductionUpgrade();
+		setControlCommand( slotWin, cancelUpgradeCommand );
+		m_queueData[ windowIndex ].type = PRODUCTION_UPGRADE;
+		m_queueData[ windowIndex ].upgradeToResearch = ut;
+
+		slotWin->winEnable( TRUE );
+		slotWin->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES | WIN_STATUS_RIGHT_CLICK );
+		slotWin->winClearStatus( WIN_STATUS_SHORTCUT_BUTTON );
+		GadgetButtonSetText( slotWin, L"" );
+		GadgetButtonSetEnabledImage( slotWin, ut->getButtonImage() );
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -549,52 +625,15 @@ void ControlBar::populateBuildQueue( Object *producer )
 	static const CommandButton *cancelUnitCommand = findCommandButton( "Command_CancelUnitCreate" );
 /// @todo srj -- remove hard-coding here, please
 	static const CommandButton *cancelUpgradeCommand = findCommandButton( "Command_CancelUpgradeCreate" );
-	static NameKeyType buildQueueIDs[ MAX_BUILD_QUEUE_BUTTONS ];
-	static Bool idsInitialized = FALSE;
 	Int i;
 
 	// reset the build queue data
 	resetBuildQueueData();
 
-	// get name key ids for the build queue buttons
-	if( idsInitialized == FALSE )
-	{
-		AsciiString buttonName;
-
-		for( i = 0; i < MAX_BUILD_QUEUE_BUTTONS; i++ )
-		{
-
-			buttonName.format( "ControlBar.wnd:ButtonQueue%02d", i + 1 );
-			buildQueueIDs[ i ] = TheNameKeyGenerator->nameToKey( buttonName );
-
-		}
-
-		idsInitialized = TRUE;
-
-	}
-
-	// get window pointers to all the buttons for the build queue
+	GameWindow *controls[ MAX_BUILD_QUEUE_BUTTONS ];
+	initBuildQueueSlotWindows( m_contextParent[ CP_BUILD_QUEUE ], controls );
 	for( i = 0; i < MAX_BUILD_QUEUE_BUTTONS; i++ )
-	{
-
-		// get window commented out cause I believe we already set this.  We'll see in a few minutes
-		m_queueData[ i ].control = TheWindowManager->winGetWindowFromId( m_contextParent[ CP_BUILD_QUEUE ],
-																																		 buildQueueIDs[ i ] );
-
-		// disable window by default
-		m_queueData[ i ].control->winEnable( FALSE );
-
-		//Clear the status because this button doesn't use it -- and if it's set, it'll
-		//become invisible meaning the image that was there will be showed.
-		m_queueData[ i ].control->winClearStatus( WIN_STATUS_USE_OVERLAY_STATES );
-
-		// set the text of the window to nothing by default
-		GadgetButtonSetText( m_queueData[ i ].control, L"" );
-
-		//Clear any potential veterancy rank, or else we'll see it when it's empty!
-		GadgetButtonDrawOverlayImage( m_queueData[ i ].control, nullptr );
-
-	}
+		m_queueData[ i ].control = controls[ i ];
 
 	// step through each object being built and set the image data for the buttons
 	ProductionUpdateInterface *pu = producer->getProductionUpdateInterface();
@@ -602,7 +641,6 @@ void ControlBar::populateBuildQueue( Object *producer )
 		return;  // sanity
 	const ProductionEntry *production;
 	Int windowIndex = 0;
-	const Image *image;
 	for( production = pu->firstProduction();
 			 production;
 			 production = pu->nextProduction( production ) )
@@ -611,69 +649,10 @@ void ControlBar::populateBuildQueue( Object *producer )
 		// don't go above how many queue windows we have
 		if( windowIndex >= MAX_BUILD_QUEUE_BUTTONS )
 			break;  // exit for
+		if( m_queueData[ windowIndex ].control == nullptr )
+			break;
 
-		// set the command into the queue button
-		if( production->getProductionType() == PRODUCTION_UNIT )
-		{
-
-			// set the control command
-			setControlCommand( m_queueData[ windowIndex ].control, cancelUnitCommand );
-			m_queueData[ windowIndex ].type = PRODUCTION_UNIT;
-			m_queueData[ windowIndex ].productionID = production->getProductionID();
-
-			// set the images
-			m_queueData[ windowIndex ].control->winEnable( TRUE );
-			m_queueData[ windowIndex ].control->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES );
-			image = production->getProductionObject()->getButtonImage();
-			GadgetButtonSetEnabledImage( m_queueData[ windowIndex ].control, image );
-
-			//No longer used.
-			//image = TheMappedImageCollection->findImageByName( production->getProductionObject()->getInventoryImageName( INV_IMAGE_HILITE ) );
-			//GadgetButtonSetHiliteSelectedImage( m_queueData[ windowIndex ].control, image );
-			//image = TheMappedImageCollection->findImageByName( production->getProductionObject()->getInventoryImageName( INV_IMAGE_PUSHED ) );
-			//GadgetButtonSetHiliteImage( m_queueData[ windowIndex ].control, image );
-
-			//Show the veterancy rank of the object being constructed in the queue
-			const Image *image = calculateVeterancyOverlayForThing( production->getProductionObject() );
-			GadgetButtonDrawOverlayImage( m_queueData[ windowIndex ].control, image );
-			//
-			// note we're not setting a disabled image into the queue button ... when there is
-			// nothing in the queue we set the button to disabled, we want to leave the disabled
-			// queue button graphic we already have in place
-			//
-	//		image = TheMappedImageCollection->findImageByName( production->getProductionObject()->getInventoryImageName( INV_IMAGE_DISABLED ) );
-	//		GadgetButtonSetDisabledImage( m_queueData[ windowIndex ].control, image );
-
-		}
-		else
-		{
-			const UpgradeTemplate *ut = production->getProductionUpgrade();
-
-			// set the control command
-			setControlCommand( m_queueData[ windowIndex ].control, cancelUpgradeCommand );
-			m_queueData[ windowIndex ].type = PRODUCTION_UPGRADE;
-			m_queueData[ windowIndex ].upgradeToResearch = production->getProductionUpgrade();
-
-			// set the images
-			m_queueData[ windowIndex ].control->winEnable( TRUE );
-			m_queueData[ windowIndex ].control->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES );
-			image = ut->getButtonImage();
-			GadgetButtonSetEnabledImage( m_queueData[ windowIndex ].control, image );
-
-			//No longer used
-			//image = TheMappedImageCollection->findImageByName( ut->getQueueImageName( UpgradeTemplate::UPGRADE_HILITE ) );
-			//GadgetButtonSetHiliteSelectedImage( m_queueData[ windowIndex ].control, image );
-			//image = TheMappedImageCollection->findImageByName( ut->getQueueImageName( UpgradeTemplate::UPGRADE_PUSHED ) );
-			//GadgetButtonSetHiliteImage( m_queueData[ windowIndex ].control, image );
-			//
-			// note we're not setting a disabled image into the queue button ... when there is
-			// nothing in the queue we set the button to disabled, we want to leave the disabled
-			// queue button graphic we already have in place
-			//
-	//		image = TheMappedImageCollection->findImageByName( ut->getQueueImageName( UpgradeTemplate::UPGRADE_DISABLED ) );
-	//		GadgetButtonSetDisabledImage( m_queueData[ windowIndex ].control, image );
-
-		}
+		fillBuildQueueSlot( windowIndex, producer, production, cancelUnitCommand, cancelUpgradeCommand );
 
 		// we have filled up this window now
 		windowIndex++;
@@ -685,7 +664,175 @@ void ControlBar::populateBuildQueue( Object *producer )
 	// repopulate the queue to visually show the change
 	//
 	m_displayedQueueCount = pu->getProductionCount();
+	if( m_displayedQueueCount > MAX_BUILD_QUEUE_BUTTONS && m_queueData[ MAX_BUILD_QUEUE_BUTTONS - 1 ].control )
+	{
+		UnicodeString overflowText;
+		overflowText.format( L"+%u", m_displayedQueueCount - MAX_BUILD_QUEUE_BUTTONS );
+		m_queueData[ MAX_BUILD_QUEUE_BUTTONS - 1 ].control->winSetStatus( WIN_STATUS_SHORTCUT_BUTTON );
+		GadgetButtonSetText( m_queueData[ MAX_BUILD_QUEUE_BUTTONS - 1 ].control, overflowText );
+	}
 
+}
+
+//-------------------------------------------------------------------------------------------------
+Bool ControlBar::isMultiSelectStructureGroup() const
+{
+	if( m_currContext != CB_CONTEXT_MULTI_SELECT || TheInGameUI->getSelectCount() <= 1 )
+		return FALSE;
+
+	const DrawableList *selectedDrawables = TheInGameUI->getAllSelectedDrawables();
+	if( !selectedDrawables || selectedDrawables->empty() )
+		return FALSE;
+
+	Bool hasStructure = FALSE;
+	for( DrawableListCIt it = selectedDrawables->begin(); it != selectedDrawables->end(); ++it )
+	{
+		Drawable *draw = *it;
+		Object *obj = draw ? draw->getObject() : nullptr;
+		if( !obj || obj->isKindOf( KINDOF_IGNORED_IN_GUI ) || obj->getStatusBits().test( OBJECT_STATUS_SOLD ) )
+			continue;
+		if( !obj->isLocallyControlled() || !obj->isKindOf( KINDOF_STRUCTURE ) )
+			return FALSE;
+		hasStructure = TRUE;
+	}
+	return hasStructure;
+}
+
+//-------------------------------------------------------------------------------------------------
+void ControlBar::populateMultiSelectBuildQueue()
+{
+	static const CommandButton *cancelUnitCommand = findCommandButton( "Command_CancelUnitCreate" );
+	static const CommandButton *cancelUpgradeCommand = findCommandButton( "Command_CancelUpgradeCreate" );
+
+	resetBuildQueueData();
+
+	GameWindow *controls[ MAX_BUILD_QUEUE_BUTTONS ];
+	initBuildQueueSlotWindows( m_contextParent[ CP_BUILD_QUEUE ], controls );
+	for( Int i = 0; i < MAX_BUILD_QUEUE_BUTTONS; i++ )
+		m_queueData[ i ].control = controls[ i ];
+
+	const DrawableList *selectedDrawables = TheInGameUI->getAllSelectedDrawables();
+	if( !selectedDrawables )
+		return;
+
+	UnsignedInt totalQueued = 0;
+	Int windowIndex = 0;
+
+	// Pass 1: active front production item of each selected producer; Pass 2: remaining queued items.
+	for( Int pass = 0; pass < 2; pass++ )
+	{
+		for( DrawableListCIt it = selectedDrawables->begin(); it != selectedDrawables->end(); ++it )
+		{
+			Drawable *draw = *it;
+			Object *producer = draw ? draw->getObject() : nullptr;
+			if( !producer || !producer->isLocallyControlled() || producer->getStatusBits().test( OBJECT_STATUS_SOLD ) )
+				continue;
+
+			ProductionUpdateInterface *pu = producer->getProductionUpdateInterface();
+			if( pu == nullptr )
+				continue;
+
+			if( pass == 0 )
+				totalQueued += pu->getProductionCount();
+
+			for( const ProductionEntry *production = pu->firstProduction();
+				 production != nullptr;
+				 production = pu->nextProduction( production ) )
+			{
+				const Bool isFront = (production == pu->firstProduction());
+				if( (pass == 0 && !isFront) || (pass == 1 && isFront) )
+					continue;
+
+				if( windowIndex >= MAX_BUILD_QUEUE_BUTTONS || m_queueData[ windowIndex ].control == nullptr )
+					break;
+
+				fillBuildQueueSlot( windowIndex, producer, production, cancelUnitCommand, cancelUpgradeCommand );
+				windowIndex++;
+			}
+		}
+	}
+
+	m_displayedQueueCount = totalQueued;
+	if( totalQueued > MAX_BUILD_QUEUE_BUTTONS && m_queueData[ MAX_BUILD_QUEUE_BUTTONS - 1 ].control )
+	{
+		UnicodeString overflowText;
+		overflowText.format( L"+%u", totalQueued - MAX_BUILD_QUEUE_BUTTONS );
+		m_queueData[ MAX_BUILD_QUEUE_BUTTONS - 1 ].control->winSetStatus( WIN_STATUS_SHORTCUT_BUTTON );
+		GadgetButtonSetText( m_queueData[ MAX_BUILD_QUEUE_BUTTONS - 1 ].control, overflowText );
+	}
+	if( totalQueued > 0 )
+	{
+		setPortraitByObject( nullptr );
+		m_contextParent[ CP_BUILD_QUEUE ]->winHide( FALSE );
+	}
+	else
+	{
+		m_contextParent[ CP_BUILD_QUEUE ]->winHide( TRUE );
+	}
+}
+
+//-------------------------------------------------------------------------------------------------
+void ControlBar::updateMultiSelectBuildQueue()
+{
+	const DrawableList *selectedDrawables = TheInGameUI->getAllSelectedDrawables();
+	if( !selectedDrawables )
+		return;
+
+	UnsignedInt totalQueued = 0;
+	Object *firstActiveProducer = nullptr;
+	const ProductionEntry *firstActiveEntry = nullptr;
+	Object *portraitObj = nullptr;
+	Bool singlePortrait = TRUE;
+
+	for( DrawableListCIt it = selectedDrawables->begin(); it != selectedDrawables->end(); ++it )
+	{
+		Drawable *draw = *it;
+		Object *obj = draw ? draw->getObject() : nullptr;
+		if( !obj || obj->isKindOf( KINDOF_IGNORED_IN_GUI ) || obj->getStatusBits().test( OBJECT_STATUS_SOLD ) )
+			continue;
+
+		if( portraitObj == nullptr )
+			portraitObj = obj;
+		else if( obj->getTemplate()->getSelectedPortraitImage() != portraitObj->getTemplate()->getSelectedPortraitImage() )
+			singlePortrait = FALSE;
+
+		ProductionUpdateInterface *pu = obj->getProductionUpdateInterface();
+		if( pu )
+		{
+			totalQueued += pu->getProductionCount();
+			if( firstActiveEntry == nullptr && pu->firstProduction() != nullptr )
+			{
+				firstActiveProducer = obj;
+				firstActiveEntry = pu->firstProduction();
+			}
+		}
+	}
+
+	if( totalQueued > 0 )
+	{
+		if( m_contextParent[ CP_BUILD_QUEUE ]->winIsHidden() || totalQueued != m_displayedQueueCount )
+		{
+			populateMultiSelectBuildQueue();
+		}
+
+		setPortraitByObject( nullptr );
+		if( firstActiveEntry && firstActiveProducer )
+		{
+			static NameKeyType winID = TheNameKeyGenerator->nameToKey( "ControlBar.wnd:ButtonQueue01" );
+			GameWindow *win = TheWindowManager->winGetWindowFromId( m_contextParent[ CP_BUILD_QUEUE ], winID );
+			if( win )
+				GadgetButtonDrawInverseClock( win, firstActiveEntry->getPercentComplete(), m_buildUpClockColor );
+		}
+	}
+	else
+	{
+		if( !m_contextParent[ CP_BUILD_QUEUE ]->winIsHidden() )
+		{
+			m_contextParent[ CP_BUILD_QUEUE ]->winHide( TRUE );
+			m_displayedQueueCount = 0;
+		}
+		setPortraitByObject( singlePortrait ? portraitObj : nullptr );
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -874,6 +1021,12 @@ void ControlBar::updateContextCommand()
 			GadgetButtonDrawOverlayImage( win, image );
 		}
 
+		// Visual queue count badge & right-click cancel enablement for production/upgrade buttons.
+		{
+			extern void updateProductionButtonQueueBadge( GameWindow *buttonWin, const CommandButton *cmd, Object *singleProducer, Bool isMultiSelect, Bool allowRightClickEnable );
+			updateProductionButtonQueueBadge( win, command, obj, FALSE, availability != COMMAND_HIDDEN );
+		}
+
 		//
 		// for check-like commands we will keep the push button "pushed" or "unpushed" depending
 		// on the current running status of the command
@@ -899,9 +1052,95 @@ void ControlBar::updateContextCommand()
 	// removed from multiplayer branch
 	//showCommandMarkers();
 
+	ExitInterface *exit = obj ? obj->getObjectExitInterface() : nullptr;
+	if( exit && exit->getRallyTarget() != INVALID_ID )
+	{
+		showRallyPoint( exit->getRallyPoint() );
+	}
+
 //	// if we have a build tooltip layout, update it with the new data.
 //	repopulateBuildTooltipLayout();
 
+}
+
+//-------------------------------------------------------------------------------------------------
+// Visual queue count badge on production/upgrade command buttons & right-click cancel enablement.
+//-------------------------------------------------------------------------------------------------
+static UnsignedInt countMatchingQueuedEntries( Object *producer, const CommandButton *cmd )
+{
+	if( !producer || !cmd || !producer->isLocallyControlled() || producer->getStatusBits().test( OBJECT_STATUS_SOLD ) )
+		return 0;
+	ProductionUpdateInterface *pu = producer->getProductionUpdateInterface();
+	if( !pu )
+		return 0;
+
+	const GUICommandType cmdType = cmd->getCommandType();
+	UnsignedInt count = 0;
+	for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+	{
+		if( cmdType == GUI_COMMAND_UNIT_BUILD &&
+			entry->getProductionType() == PRODUCTION_UNIT &&
+			entry->getProductionObject() == cmd->getThingTemplate() )
+		{
+			++count;
+		}
+		else if( (cmdType == GUI_COMMAND_PLAYER_UPGRADE || cmdType == GUI_COMMAND_OBJECT_UPGRADE) &&
+			entry->getProductionType() == PRODUCTION_UPGRADE &&
+			entry->getProductionUpgrade() == cmd->getUpgradeTemplate() )
+		{
+			++count;
+		}
+	}
+	return count;
+}
+
+void updateProductionButtonQueueBadge( GameWindow *buttonWin, const CommandButton *cmd, Object *singleProducer, Bool isMultiSelect, Bool allowRightClickEnable )
+{
+	if( !buttonWin )
+		return;
+
+	UnsignedInt queuedCount = 0;
+	if( cmd )
+	{
+		const GUICommandType cmdType = cmd->getCommandType();
+		if( cmdType == GUI_COMMAND_UNIT_BUILD ||
+			cmdType == GUI_COMMAND_PLAYER_UPGRADE ||
+			cmdType == GUI_COMMAND_OBJECT_UPGRADE )
+		{
+			if( isMultiSelect )
+			{
+				const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+				if( selected )
+				{
+					for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+					{
+						Drawable *d = *it;
+						Object *cand = d ? d->getObject() : nullptr;
+						queuedCount += countMatchingQueuedEntries( cand, cmd );
+					}
+				}
+			}
+			else
+			{
+				queuedCount = countMatchingQueuedEntries( singleProducer, cmd );
+			}
+		}
+	}
+
+	if( queuedCount > 0 )
+	{
+		UnicodeString badge;
+		badge.format( L"%u", queuedCount );
+		GadgetButtonSetText( buttonWin, badge );
+		buttonWin->winSetStatus( WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_RIGHT_CLICK );
+		if( allowRightClickEnable )
+			buttonWin->winEnable( TRUE );
+	}
+	else
+	{
+		buttonWin->winClearStatus( WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_RIGHT_CLICK );
+		GadgetButtonSetText( buttonWin, L"" );
+	}
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1151,9 +1390,23 @@ CommandAvailability ControlBar::getCommandAvailability( const CommandButton *com
 			if( dozerAI == nullptr )
 				return COMMAND_RESTRICTED;
 
-			// if building anything at all right now we can't build another
+			// if building anything at all right now we can't build another unless another idle dozer exists in global build mode
 			if( dozerAI->isTaskPending( DOZER_TASK_BUILD ) == TRUE )
-				return COMMAND_RESTRICTED;
+			{
+				Bool anotherIdleDozerExists = FALSE;
+				if( m_usingGlobalDozerContext )
+				{
+					Object *bestDozer = findBestDozerForBuild( whatToBuild );
+					if( bestDozer && bestDozer != obj && bestDozer->getAIUpdateInterface() )
+					{
+						DozerAIInterface *bestAI = bestDozer->getAIUpdateInterface()->getDozerAIInterface();
+						if( bestAI && !bestAI->isTaskPending( DOZER_TASK_BUILD ) )
+							anotherIdleDozerExists = TRUE;
+					}
+				}
+				if( !anotherIdleDozerExists )
+					return COMMAND_RESTRICTED;
+			}
 
 			// return whether or not the player can build this thing
 			if( player->canBuild( whatToBuild ) == FALSE )

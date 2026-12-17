@@ -320,8 +320,8 @@ LRESULT CALLBACK WndProc( HWND hWnd, UINT message,
 		{
 			//-------------------------------------------------------------------------
 			case WM_NCHITTEST:
-				// Prevent the user from selecting the menu in fullscreen mode
-				if( !TheGlobalData->m_windowed )
+				// Prevent the user from selecting the menu in fullscreen or borderless mode
+				if( !TheGlobalData->m_windowed || TheGlobalData->m_borderless )
 					return HTCLIENT;
 				break;
 
@@ -359,6 +359,9 @@ LRESULT CALLBACK WndProc( HWND hWnd, UINT message,
 					case SC_MOVE:
 					case SC_SIZE:
 					case SC_MAXIMIZE:
+						if( !TheGlobalData->m_windowed || TheGlobalData->m_borderless )
+							return 1;
+						break;
 					case SC_MONITORPOWER:
 						if( !TheGlobalData->m_windowed )
 							return 1;
@@ -708,9 +711,13 @@ static Bool initializeAppWindows( HINSTANCE hInstance, Int nCmdShow, Bool runWin
   RegisterClass( &wndClass );
 
    // Create our main window
+	const Bool runBorderless = runWindowed && TheGlobalData && TheGlobalData->m_borderless;
 	windowStyle =  WS_POPUP|WS_VISIBLE;
 	if (runWindowed)
-		windowStyle |= WS_MINIMIZEBOX | WS_SYSMENU | WS_DLGFRAME | WS_CAPTION;
+	{
+		if (!runBorderless)
+			windowStyle |= WS_MINIMIZEBOX | WS_SYSMENU | WS_DLGFRAME | WS_CAPTION;
+	}
 	else
 		windowStyle |= WS_EX_TOPMOST | WS_SYSMENU;
 

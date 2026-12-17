@@ -59,6 +59,7 @@
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "GameLogic/Module/StealthUpdate.h"
 #include "GameLogic/Module/RebuildHoleBehavior.h"
+#include "GameLogic/Module/DozerAIUpdate.h"
 #include "GameLogic/ScriptEngine.h"
 
 #include "GameClient/AnimateWindowManager.h"
@@ -75,14 +76,19 @@
 #include "GameClient/GadgetStaticText.h"
 #include "GameClient/GadgetTextEntry.h"
 #include "GameClient/InGameUI.h"
+#include "GameClient/View.h"
 #include "GameClient/WindowVideoManager.h"
 #include "GameClient/ControlBarResizer.h"
 #include "GameClient/GadgetListBox.h"
 #include "GameClient/HotKey.h"
 #include "GameClient/GameWindowTransitions.h"
 #include "GameClient/GUICallbacks.h"
+#include "GameClient/Keyboard.h"
 
 #include "GameNetwork/GameInfo.h"
+
+#include <vector>
+#include <algorithm>
 
 
 // PUBLIC /////////////////////////////////////////////////////////////////////////////////////////
@@ -975,6 +981,10 @@ ControlBar::ControlBar()
 	m_remainingRadarAttackGlowFrames = 0;
 	m_radarAttackGlowWindow = nullptr;
 
+	m_pinnedMainUI = TRUE;
+	m_forceGlobalBuildContext = FALSE;
+	m_usingGlobalDozerContext = FALSE;
+
 #if defined(RTS_DEBUG)
 	m_lastFrameMarkedDirty = 0;
 	m_consecutiveDirtyFrames = 0;
@@ -1052,6 +1062,13 @@ ControlBar::~ControlBar()
 	{
 		delete m_rightHUDCameoWindow->winGetUserData();
 		m_rightHUDCameoWindow->winSetUserData(nullptr);
+	}
+
+	if( TheWindowManager && TheNameKeyGenerator )
+	{
+		GameWindow *strip = TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "GeneralQoL:UnitCompositionStrip" ) );
+		if( strip )
+			TheWindowManager->winDestroy( strip );
 	}
 
 }
@@ -1350,6 +1367,13 @@ void ControlBar::reset()
 		m_animateDownWindow = nullptr;
 	}
 
+	if( TheWindowManager && TheNameKeyGenerator )
+	{
+		GameWindow *strip = TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "GeneralQoL:UnitCompositionStrip" ) );
+		if( strip )
+			TheWindowManager->winDestroy( strip );
+	}
+
 	for( size_t i = 0; i < ARRAY_SIZE(m_commandWindows); ++i )
 	{
 		if( m_commandWindows[ i ] )
@@ -1401,6 +1425,23 @@ void ControlBar::reset()
 
 	m_lastFlashedAtPointValue = -1;
 	m_genStarFlash = TRUE;
+
+	m_forceGlobalBuildContext = FALSE;
+	m_usingGlobalDozerContext = FALSE;
+}
+
+//-------------------------------------------------------------------------------------------------
+static Bool isSameUnitStripGroup( const ThingTemplate *a, const ThingTemplate *b )
+{
+	if( !a || !b )
+		return FALSE;
+	if( a == b || a->isEquivalentTo( b ) )
+		return TRUE;
+	if( a->isKindOf( KINDOF_STRUCTURE ) != b->isKindOf( KINDOF_STRUCTURE ) )
+		return FALSE;
+	const Image *iconA = a->getButtonImage() ? a->getButtonImage() : a->getSelectedPortraitImage();
+	const Image *iconB = b->getButtonImage() ? b->getButtonImage() : b->getSelectedPortraitImage();
+	return ( iconA && iconA == iconB && !a->getDisplayName().isEmpty() && a->getDisplayName() == b->getDisplayName() );
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1489,6 +1530,12 @@ void ControlBar::update()
 			exitPosition = obj->getObjectExitInterface()->getRallyPoint();
 
 		showRallyPoint(exitPosition);
+		if( TheWindowManager && TheNameKeyGenerator )
+		{
+			GameWindow *strip = TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "GeneralQoL:UnitCompositionStrip" ) );
+			if( strip )
+				strip->winHide( TRUE );
+		}
 		return;
 	}
 
@@ -1546,6 +1593,308 @@ void ControlBar::update()
 		repopulateBuildTooltipLayout();
 	}
 
+	// Visual selected-unit / control-group composition strip above the bottom ControlBar.
+	do
+	{
+		if( !TheInGameUI || !TheDisplay || !TheWindowManager || !TheNameKeyGenerator )
+			break;
+
+		static const Int MAX_UNIT_STRIP_SLOTS = 12;
+		static const NameKeyType s_stripParentID = TheNameKeyGenerator->nameToKey( "GeneralQoL:UnitCompositionStrip" );
+		static NameKeyType s_stripBtnIDs[ MAX_UNIT_STRIP_SLOTS ];
+		static Bool s_stripIDsInit = FALSE;
+		if( !s_stripIDsInit )
+		{
+			AsciiString btnName;
+			for( Int b = 0; b < MAX_UNIT_STRIP_SLOTS; ++b )
+			{
+				btnName.format( "GeneralQoL:UnitStripBtn%02d", b );
+				s_stripBtnIDs[ b ] = TheNameKeyGenerator->nameToKey( btnName.str() );
+			}
+			s_stripIDsInit = TRUE;
+		}
+
+		GameWindow *stripParent = TheWindowManager->winGetWindowFromId( nullptr, s_stripParentID );
+		GameWindow *masterWin = m_contextParent[ CP_MASTER ];
+		const Bool hideStrip = (TheInGameUI->getSelectCount() < 2) ||
+			(TheInGameUI->getSoloNexusSelectedDrawableID() != INVALID_DRAWABLE_ID);
+
+		if( hideStrip )
+		{
+			if( stripParent && !stripParent->winIsHidden() )
+				stripParent->winHide( TRUE );
+			break;
+		}
+
+		struct UnitGroupSummary
+		{
+			const ThingTemplate *tmpl;
+			const Image *icon;
+			Int count;
+			Bool isStructure;
+			UnsignedInt templateID;
+		};
+		std::vector<UnitGroupSummary> groups;
+		Int totalValidSelected = 0;
+
+		const DrawableList *selList = TheInGameUI->getAllSelectedDrawables();
+		if( selList )
+		{
+			for( DrawableListCIt it = selList->begin(); it != selList->end(); ++it )
+			{
+				Drawable *d = *it;
+				Object *o = d ? d->getObject() : nullptr;
+				if( !o || o->isEffectivelyDead() || o->isKindOf( KINDOF_IGNORED_IN_GUI ) || o->getStatusBits().test( OBJECT_STATUS_SOLD ) )
+					continue;
+				const ThingTemplate *tmpl = o->getTemplate();
+				if( !tmpl )
+					continue;
+
+				++totalValidSelected;
+				Bool found = FALSE;
+				for( size_t g = 0; g < groups.size(); ++g )
+				{
+					if( isSameUnitStripGroup( groups[g].tmpl, tmpl ) )
+					{
+						groups[g].count++;
+						if( tmpl->getTemplateID() < groups[g].templateID )
+						{
+							groups[g].tmpl = tmpl;
+							groups[g].templateID = tmpl->getTemplateID();
+						}
+						found = TRUE;
+						break;
+					}
+				}
+				if( !found )
+				{
+					const Image *icon = tmpl->getButtonImage();
+					if( !icon )
+						icon = tmpl->getSelectedPortraitImage();
+					UnitGroupSummary entry;
+					entry.tmpl = tmpl;
+					entry.icon = icon;
+					entry.count = 1;
+					entry.isStructure = tmpl->isKindOf( KINDOF_STRUCTURE );
+					entry.templateID = tmpl->getTemplateID();
+					groups.push_back( entry );
+				}
+			}
+		}
+
+		if( totalValidSelected < 2 || groups.empty() )
+		{
+			if( stripParent && !stripParent->winIsHidden() )
+				stripParent->winHide( TRUE );
+			break;
+		}
+
+		std::sort( groups.begin(), groups.end(), []( const UnitGroupSummary &a, const UnitGroupSummary &b )
+		{
+			if( a.isStructure != b.isStructure )
+				return !a.isStructure;
+			return a.templateID < b.templateID;
+		} );
+
+		if( !stripParent )
+		{
+			auto unitStripSystemCallback = []( GameWindow *window, UnsignedInt msg, WindowMsgData mData1, WindowMsgData mData2 ) -> WindowMsgHandledType
+			{
+				(void)window;
+				(void)mData2;
+				if( msg != GBM_SELECTED && msg != GBM_SELECTED_RIGHT )
+					return MSG_IGNORED;
+				if( !TheInGameUI || !TheMessageStream )
+					return MSG_HANDLED;
+
+				GameWindow *btn = (GameWindow *)mData1;
+				const ThingTemplate *clickedTmpl = btn ? (const ThingTemplate *)GadgetButtonGetData( btn ) : nullptr;
+				if( !clickedTmpl )
+					return MSG_HANDLED;
+
+				const Bool removeType = (msg == GBM_SELECTED_RIGHT);
+				const Bool shiftDown = (TheKeyboard && TheKeyboard->isShift());
+				const DrawableList *curSelected = TheInGameUI->getAllSelectedDrawables();
+				if( !curSelected )
+					return MSG_HANDLED;
+
+				std::vector<Drawable *> keptDrawables;
+				Bool skippedOne = FALSE;
+				for( DrawableListCIt it = curSelected->begin(); it != curSelected->end(); ++it )
+				{
+					Drawable *d = *it;
+					Object *o = d ? d->getObject() : nullptr;
+					if( !o || o->isEffectivelyDead() || o->isKindOf( KINDOF_IGNORED_IN_GUI ) || o->getStatusBits().test( OBJECT_STATUS_SOLD ) )
+						continue;
+					const Bool matches = isSameUnitStripGroup( o->getTemplate(), clickedTmpl );
+					if( removeType )
+					{
+						if( matches )
+						{
+							if( shiftDown )
+								continue; // Shift+Right-Click removes all units of this type (removes icon).
+							if( !skippedOne )
+							{
+								skippedOne = TRUE;
+								continue; // Plain Right-Click removes 1 unit of this type from current selection.
+							}
+						}
+						keptDrawables.push_back( d );
+					}
+					else if( matches )
+					{
+						keptDrawables.push_back( d );
+						if( !shiftDown )
+							break; // Plain Left-Click keeps 1 unit of this type; Shift+Left-Click keeps all of this type in squad.
+					}
+				}
+
+				if( keptDrawables.empty() && !(removeType && shiftDown) )
+					return MSG_HANDLED;
+
+				TheInGameUI->deselectAllDrawables();
+				GameMessage *selMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+				selMsg->appendBooleanArgument( TRUE );
+				for( size_t idx = 0; idx < keptDrawables.size(); ++idx )
+				{
+					TheInGameUI->selectDrawable( keptDrawables[idx] );
+					if( keptDrawables[idx]->getObject() )
+						selMsg->appendObjectIDArgument( keptDrawables[idx]->getObject()->getID() );
+				}
+
+				return MSG_HANDLED;
+			};
+
+			WinInstanceData panelInst;
+			panelInst.init();
+			panelInst.m_id = s_stripParentID;
+			panelInst.m_style = GWS_USER_WINDOW;
+			panelInst.m_enabledDrawData[0].color = GameMakeColor( 14, 24, 38, 215 );
+			panelInst.m_enabledDrawData[0].borderColor = GameMakeColor( 95, 140, 185, 240 );
+
+			stripParent = TheWindowManager->winCreate( nullptr, WIN_STATUS_ENABLED | WIN_STATUS_BORDER | WIN_STATUS_HIDDEN,
+				0, 0, 100, 48, unitStripSystemCallback, &panelInst );
+			if( !stripParent )
+				break;
+
+			GameFont *stripFont = m_commandWindows[0] ? m_commandWindows[0]->winGetFont() : nullptr;
+			for( Int b = 0; b < MAX_UNIT_STRIP_SLOTS; ++b )
+			{
+				WinInstanceData btnInst;
+				btnInst.init();
+				btnInst.m_id = s_stripBtnIDs[ b ];
+				btnInst.m_style = GWS_PUSH_BUTTON | GWS_MOUSE_TRACK;
+				btnInst.m_enabledText.color = GameMakeColor( 255, 255, 255, 255 );
+				btnInst.m_enabledText.borderColor = GameMakeColor( 0, 0, 0, 255 );
+				btnInst.m_hiliteText.color = GameMakeColor( 255, 240, 140, 255 );
+				btnInst.m_hiliteText.borderColor = GameMakeColor( 0, 0, 0, 255 );
+
+				TheWindowManager->gogoGadgetPushButton(
+					stripParent,
+					WIN_STATUS_ENABLED | WIN_STATUS_IMAGE | WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_USE_OVERLAY_STATES | WIN_STATUS_RIGHT_CLICK | WIN_STATUS_BORDER,
+					0, 0, 40, 40,
+					&btnInst,
+					stripFont,
+					FALSE );
+			}
+		}
+
+		const Int screenW = TheDisplay->getWidth();
+		const Int screenH = TheDisplay->getHeight();
+		Int slotSize = (screenW * 42) / 1280;
+		if( slotSize < 34 ) slotSize = 34;
+		if( slotSize > 50 ) slotSize = 50;
+		const Int pad = 4;
+		const Int gap = 4;
+		const Int visibleSlots = MIN( (Int)groups.size(), MAX_UNIT_STRIP_SLOTS );
+		const Int panelW = visibleSlots * slotSize + (visibleSlots - 1) * gap + pad * 2;
+		const Int panelH = slotSize + pad * 2;
+
+		Int centerX = screenW / 2;
+		Int anchorBottomY = screenH - 12;
+		const Bool masterVisible = masterWin && !masterWin->winIsHidden() && (m_currentControlBarStage != CONTROL_BAR_STAGE_HIDDEN);
+		GameWindow *moneyWin = TheWindowManager->winGetWindowFromId( nullptr, TheNameKeyGenerator->nameToKey( "ControlBar.wnd:MoneyDisplay" ) );
+		if( masterVisible && moneyWin && !moneyWin->winIsHidden() )
+		{
+			ICoord2D mp, ms;
+			moneyWin->winGetScreenPosition( &mp.x, &mp.y );
+			moneyWin->winGetSize( &ms.x, &ms.y );
+			centerX = mp.x + ms.x / 2;
+			anchorBottomY = mp.y - 6;
+		}
+		else if( masterVisible && m_contextParent[ CP_COMMAND ] && !m_contextParent[ CP_COMMAND ]->winIsHidden() )
+		{
+			ICoord2D cp, cs;
+			m_contextParent[ CP_COMMAND ]->winGetScreenPosition( &cp.x, &cp.y );
+			m_contextParent[ CP_COMMAND ]->winGetSize( &cs.x, &cs.y );
+			centerX = cp.x + cs.x / 2;
+			anchorBottomY = cp.y - 8;
+		}
+		else if( masterVisible )
+		{
+			ICoord2D mp, ms;
+			masterWin->winGetScreenPosition( &mp.x, &mp.y );
+			masterWin->winGetSize( &ms.x, &ms.y );
+			centerX = mp.x + ms.x / 2;
+			anchorBottomY = mp.y - 6;
+		}
+		if( anchorBottomY > screenH - 12 )
+			anchorBottomY = screenH - 12;
+
+		Int panelX = centerX - panelW / 2;
+		if( panelX < 8 ) panelX = 8;
+		if( panelX + panelW > screenW - 8 ) panelX = screenW - panelW - 8;
+		Int panelY = anchorBottomY - panelH;
+		if( panelY < 8 ) panelY = 8;
+
+		stripParent->winSetPosition( panelX, panelY );
+		stripParent->winSetSize( panelW, panelH );
+		stripParent->winHide( FALSE );
+
+		for( Int b = 0; b < MAX_UNIT_STRIP_SLOTS; ++b )
+		{
+			GameWindow *btn = TheWindowManager->winGetWindowFromId( stripParent, s_stripBtnIDs[ b ] );
+			if( !btn )
+				continue;
+			if( b < visibleSlots )
+			{
+				const UnitGroupSummary &g = groups[ b ];
+				const Int bx = pad + b * (slotSize + gap);
+				btn->winSetPosition( bx, pad );
+				btn->winSetSize( slotSize, slotSize );
+				btn->winHide( FALSE );
+				btn->winEnable( TRUE );
+				btn->winSetStatus( WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_RIGHT_CLICK );
+
+				GadgetButtonSetData( btn, (void *)g.tmpl );
+				GadgetButtonSetEnabledImage( btn, g.icon );
+				GadgetButtonSetHiliteImage( btn, g.icon );
+				GadgetButtonSetEnabledSelectedImage( btn, g.icon );
+				GadgetButtonSetHiliteSelectedImage( btn, g.icon );
+				GadgetButtonDrawOverlayImage( btn, calculateVeterancyOverlayForThing( g.tmpl ) );
+
+				UnicodeString countText;
+				if( b == MAX_UNIT_STRIP_SLOTS - 1 && (Int)groups.size() > MAX_UNIT_STRIP_SLOTS )
+					countText.format( L"%d+", g.count );
+				else
+					countText.format( L"%d", g.count );
+				GadgetButtonSetText( btn, countText );
+
+				UnicodeString tip = g.tmpl->getDisplayName();
+				UnicodeString tipSuffix;
+				tipSuffix.format( L" x%d", g.count );
+				tip.concat( tipSuffix );
+				btn->winSetTooltip( tip );
+			}
+			else
+			{
+				GadgetButtonSetData( btn, nullptr );
+				GadgetButtonSetText( btn, L"" );
+				btn->winHide( TRUE );
+			}
+		}
+	} while( FALSE );
+
 	// enable/disable the beacon button depending on if the max has been reached
 	if (ThePlayerList && ThePlayerList->getLocalPlayer() && ThePlayerList->getLocalPlayer()->getPlayerTemplate())
 	{
@@ -1577,6 +1926,30 @@ void ControlBar::update()
 		updateContextMultiSelect();
 		return;
 
+	}
+
+	if( m_usingGlobalDozerContext )
+	{
+		Object *curObj = m_currentSelectedDrawable ? m_currentSelectedDrawable->getObject() : nullptr;
+		if( !curObj || curObj->isEffectivelyDead() || curObj->getStatusBits().test( OBJECT_STATUS_SOLD ) )
+		{
+			evaluateContextUI();
+			return;
+		}
+		DozerAIInterface *curDozerAI = curObj->getAIUpdateInterface() ? curObj->getAIUpdateInterface()->getDozerAIInterface() : nullptr;
+		if( curDozerAI && curDozerAI->isTaskPending( DOZER_TASK_BUILD ) )
+		{
+			Object *idleDozer = findBestDozerForBuild( nullptr );
+			if( idleDozer && idleDozer != curObj && idleDozer->getDrawable() )
+			{
+				DozerAIInterface *idleAI = idleDozer->getAIUpdateInterface() ? idleDozer->getAIUpdateInterface()->getDozerAIInterface() : nullptr;
+				if( idleAI && !idleAI->isTaskPending( DOZER_TASK_BUILD ) )
+				{
+					switchToContext( CB_CONTEXT_COMMAND, idleDozer->getDrawable() );
+					return;
+				}
+			}
+		}
 	}
 
 	// if nothing is selected get out of here except if we're in the Purchase science context... that requires
@@ -1646,6 +2019,7 @@ void ControlBar::update()
 //-------------------------------------------------------------------------------------------------
 void ControlBar::onDrawableSelected( Drawable *draw )
 {
+	m_forceGlobalBuildContext = FALSE;
 
 	// set a dirty flag so next time we update we can reconstruct the UI
 	markUIDirty();
@@ -1670,12 +2044,10 @@ void ControlBar::onDrawableDeselected( Drawable *draw )
 		TheInGameUI->setGUICommand( nullptr );
 	}
 
-	//
-	// always when becoming unselected should we remove any build placement icons because if
-	// we have some and are in the middle of a build process, it must obviously be over now
-	// because we are no longer selecting the dozer or worker
-	//
-	TheInGameUI->placeBuildAvailable( nullptr, nullptr );
+	if( !m_usingGlobalDozerContext || draw == m_currentSelectedDrawable )
+	{
+		TheInGameUI->placeBuildAvailable( nullptr, nullptr );
+	}
 
 }
 
@@ -1764,6 +2136,7 @@ void ControlBar::evaluateContextUI()
 	// information to the player
 	//
 	m_UIDirty = FALSE;
+	m_usingGlobalDozerContext = FALSE;
 
 	// if our purchase science window is up, we will want to update it by repopulating it.
 	if(!m_contextParent[ CP_PURCHASE_SCIENCE ]->winIsHidden())
@@ -1771,6 +2144,20 @@ void ControlBar::evaluateContextUI()
 
 	// erase any current state of the GUI by switching out to the empty context
 	switchToContext( CB_CONTEXT_NONE, nullptr );
+
+	// CoH-style pinned global build mode (or explicit global build overlay):
+	// show the player's dozer/worker build commands without requiring dozer selection.
+	if( m_forceGlobalBuildContext || (m_pinnedMainUI && TheInGameUI->getSelectCount() == 0) )
+	{
+		Object *globalDozer = findBestDozerForBuild( nullptr );
+		if( globalDozer && globalDozer->getDrawable() )
+		{
+			m_usingGlobalDozerContext = TRUE;
+			switchToContext( CB_CONTEXT_COMMAND, globalDozer->getDrawable() );
+			return;
+		}
+		m_forceGlobalBuildContext = FALSE;
+	}
 
 	// sanity, nothing selected
 	if( TheInGameUI->getSelectCount() == 0 )
@@ -1969,6 +2356,35 @@ CommandButton *ControlBar::findNonConstCommandButton( const AsciiString& name )
 
 	return nullptr;  // not found
 
+}
+
+//-------------------------------------------------------------------------------------------------
+const CommandButton *ControlBar::findAttackMoveCommandButton()
+{
+	if (TheInGameUI)
+	{
+		const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+		for (DrawableListCIt it = selected->begin(); it != selected->end(); ++it)
+		{
+			const Drawable *draw = *it;
+			const Object *obj = draw ? draw->getObject() : nullptr;
+			if (!obj || obj->isKindOf(KINDOF_STRUCTURE) || obj->isKindOf(KINDOF_IGNORED_IN_GUI))
+				continue;
+
+			const CommandSet *commandSet = findCommandSet(obj->getCommandSetString());
+			if (!commandSet)
+				continue;
+
+			for (Int i = 0; i < MAX_COMMANDS_PER_SET; ++i)
+			{
+				const CommandButton *btn = commandSet->getCommandButton(i);
+				if (btn && btn->getCommandType() == GUI_COMMAND_ATTACK_MOVE)
+					return btn;
+			}
+		}
+	}
+
+	return findCommandButton("Command_AttackMove");
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -3034,10 +3450,133 @@ void ControlBar::togglePurchaseScience()
 
 void ControlBar::toggleControlBarStage()
 {
-	if(m_currentControlBarStage == CONTROL_BAR_STAGE_DEFAULT )
-		switchControlBarStage(CONTROL_BAR_STAGE_LOW);
+	togglePinnedBookmark( FALSE );
+}
+
+namespace
+{
+struct BestDozerSearchData
+{
+	const ControlBar *controlBar;
+	const ThingTemplate *whatToBuild;
+	Coord3D refPos;
+	Object *bestDozer;
+	Int bestTier;
+	Real bestDistSqr;
+};
+
+void findBestDozerCallback( Object *obj, void *userData )
+{
+	BestDozerSearchData *data = (BestDozerSearchData *)userData;
+	if( !obj || !obj->isLocallyControlled() || obj->isEffectivelyDead() ||
+		obj->getStatusBits().test( OBJECT_STATUS_SOLD ) ||
+		obj->isDisabledByType( DISABLED_UNMANNED ) ||
+		!obj->isKindOf( KINDOF_DOZER ) )
+		return;
+
+	AIUpdateInterface *ai = obj->getAIUpdateInterface();
+	DozerAIInterface *dozerAI = ai ? ai->getDozerAIInterface() : nullptr;
+	if( dozerAI == nullptr )
+		return;
+
+	if( data->whatToBuild != nullptr )
+	{
+		const CommandSet *cs = const_cast<ControlBar *>(data->controlBar)->findCommandSet( obj->getCommandSetString() );
+		if( cs == nullptr )
+			return;
+		Bool canConstructThis = FALSE;
+		for( Int slot = 0; slot < MAX_COMMANDS_PER_SET; ++slot )
+		{
+			const CommandButton *btn = cs->getCommandButton( slot );
+			if( btn && btn->getCommandType() == GUI_COMMAND_DOZER_CONSTRUCT &&
+				btn->getThingTemplate() == data->whatToBuild )
+			{
+				canConstructThis = TRUE;
+				break;
+			}
+		}
+		if( !canConstructThis )
+			return;
+	}
+
+	// Tier 0: completely idle; Tier 1: non-build task (e.g. repairing); Tier 2: busy building.
+	Int tier = 0;
+	if( dozerAI->isTaskPending( DOZER_TASK_BUILD ) )
+		tier = 2;
+	else if( dozerAI->isTaskPending( DOZER_TASK_REPAIR ) )
+		tier = 1;
+
+	const Coord3D *pos = obj->getPosition();
+	const Real dx = pos ? (pos->x - data->refPos.x) : 0.0f;
+	const Real dy = pos ? (pos->y - data->refPos.y) : 0.0f;
+	const Real distSqr = dx * dx + dy * dy;
+
+	if( data->bestDozer == nullptr ||
+		tier < data->bestTier ||
+		(tier == data->bestTier && distSqr < data->bestDistSqr) )
+	{
+		data->bestDozer = obj;
+		data->bestTier = tier;
+		data->bestDistSqr = distSqr;
+	}
+}
+}
+
+//-------------------------------------------------------------------------------------------------
+Object *ControlBar::findBestDozerForBuild( const ThingTemplate *whatToBuild, const Coord3D *targetPos ) const
+{
+	Player *localPlayer = ThePlayerList ? ThePlayerList->getLocalPlayer() : nullptr;
+	if( !localPlayer )
+		return nullptr;
+
+	BestDozerSearchData data;
+	data.controlBar = this;
+	data.whatToBuild = whatToBuild;
+	if( targetPos )
+		data.refPos = *targetPos;
+	else if( TheTacticalView )
+		data.refPos = TheTacticalView->getPosition();
 	else
-		switchControlBarStage(CONTROL_BAR_STAGE_DEFAULT);
+		data.refPos.zero();
+	data.bestDozer = nullptr;
+	data.bestTier = 99;
+	data.bestDistSqr = 0.0f;
+
+	localPlayer->iterateObjects( findBestDozerCallback, &data );
+	return data.bestDozer;
+}
+
+//-------------------------------------------------------------------------------------------------
+void ControlBar::togglePinnedBookmark( Bool toggleGlobalBuildOnly )
+{
+	if( toggleGlobalBuildOnly )
+	{
+		if( m_currentControlBarStage != CONTROL_BAR_STAGE_DEFAULT )
+		{
+			m_pinnedMainUI = TRUE;
+			switchControlBarStage( CONTROL_BAR_STAGE_DEFAULT );
+			m_forceGlobalBuildContext = TRUE;
+		}
+		else
+		{
+			m_forceGlobalBuildContext = !m_forceGlobalBuildContext;
+		}
+		markUIDirty();
+		return;
+	}
+
+	if( m_currentControlBarStage == CONTROL_BAR_STAGE_DEFAULT )
+	{
+		m_pinnedMainUI = FALSE;
+		m_forceGlobalBuildContext = FALSE;
+		switchControlBarStage( CONTROL_BAR_STAGE_LOW );
+	}
+	else
+	{
+		m_pinnedMainUI = TRUE;
+		switchControlBarStage( CONTROL_BAR_STAGE_DEFAULT );
+	}
+	markUIDirty();
 }
 
 // Functions for repositioning/resizing the control bar

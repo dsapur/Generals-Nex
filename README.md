@@ -1,110 +1,105 @@
-[![GitHub Release](https://img.shields.io/github/v/release/TheSuperHackers/GeneralsGameCode?include_prereleases&sort=date&display_name=tag&style=flat&label=Release)](https://github.com/TheSuperHackers/GeneralsGameCode/releases)
-![GitHub milestone details](https://img.shields.io/github/milestones/progress-percent/TheSuperHackers/GeneralsGameCode/3)
-![GitHub milestone details](https://img.shields.io/github/milestones/progress-percent/TheSuperHackers/GeneralsGameCode/1)
-![GitHub milestone details](https://img.shields.io/github/milestones/progress-percent/TheSuperHackers/GeneralsGameCode/4)
-![GitHub milestone details](https://img.shields.io/github/milestones/progress-percent/TheSuperHackers/GeneralsGameCode/5)
-![GitHub milestone details](https://img.shields.io/github/milestones/progress-percent/TheSuperHackers/GeneralsGameCode/6)
+# Generals Nex
 
-[![GitHub issues by-label](https://img.shields.io/github/issues/TheSuperHackers/GeneralsGameCode/bug?style=flat&label=Bug%20Issues&labelColor=%23c4c4c4&color=%23424242)](https://github.com/TheSuperHackers/GeneralsGameCode/issues?q=label%3ABug)
-[![GitHub issues by-label](https://img.shields.io/github/issues/TheSuperHackers/GeneralsGameCode/enhancement?style=flat&label=Enhancement%20Issues&labelColor=%23c4c4c4&color=%23424242)](https://github.com/TheSuperHackers/GeneralsGameCode/issues?q=label%3AEnhancement)
-[![GitHub issues by-label](https://img.shields.io/github/issues/TheSuperHackers/GeneralsGameCode/major?style=flat&label=Major%20Issues&labelColor=%23c4c4c4&color=%23424242)](https://github.com/TheSuperHackers/GeneralsGameCode/issues?q=label%3AMajor)
-[![GitHub issues by-label](https://img.shields.io/github/issues/TheSuperHackers/GeneralsGameCode/critical?style=flat&label=Critical%20Issues&labelColor=%23c4c4c4&color=%23424242)](https://github.com/TheSuperHackers/GeneralsGameCode/issues?q=label%3ACritical)
-[![GitHub issues by-label](https://img.shields.io/github/issues/TheSuperHackers/GeneralsGameCode/blocker?style=flat&label=Blocker%20Issues&labelColor=%23c4c4c4&color=%23424242)](https://github.com/TheSuperHackers/GeneralsGameCode/issues?q=label%3ABlocker)
+**Modern Quality-of-Life (QoL) Enhancements, 4GB LAA Patch, and Hybrid Mod & Online Localization Launcher for *Command & Conquer: Generals – Zero Hour***  
+**《命令与征服：绝命时刻》现代 QoL 操作增强、4GB 内存补丁与通用 Mod 联网汉化启动器**
 
-# Welcome to the Generals Game Code Project
+> Forked from [TheSuperHackers/GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode) under [GPL-3.0](LICENSE.md). Compatible with **Vanilla Zero Hour (1.04)** and **Mods** (tested with *Zero Hour Enhanced*, *Rise of the Reds*, etc.).
 
-GeneralsGameCode is a community-driven project aimed at fixing and improving the classic RTS game, *Command &
-Conquer: Generals* and its expansion *Zero Hour*. This repository contains the source code for both games, with a
-primary focus on *Zero Hour*.
+---
 
-Additionally, there is a complementary project repository for fixing and improving game data and assets such as
-INI scripts, GUI, AI, maps, models, textures, audio, localization. You can find it
-[here](https://github.com/TheSuperHackers/GeneralsGamePatch/) and contribute to it as well.
+## English Overview
 
-## Project Overview
+### Key Features (13 Enhancements)
 
-The game was originally developed using Visual Studio 6 and C++98. We've updated the code to be compatible with Visual
-Studio 2022 and C++20.
+**Controls & Micro QoL**
+1. **Dozer-Free Global Build Dispatch**: Place structures without manually selecting a Dozer/Worker — automatically dispatches the nearest idle builder.
+2. **Multi-Building Selection & Smart Box-Select**: Box-select or double-click multiple buildings of the same type; mixed unit+building box selections prioritize combat units; `W` selects matching units/structures across the map (including Mod `BuildVariations` / `ObjectReskin` variants).
+3. **Unit-Following Rally Points**: Right-click a friendly unit with a production building selected to make newly produced units follow it dynamically.
+4. **Attack-Move (`A`) Restored**: Press `A` to enter attack-move targeting (engages any target along the path unless overridden by an active command button hotkey).
+5. **Smart Transport & Garrison Hotkey (`E`)**: Press `E` with infantry/vehicles selected to distribute passengers across selected transports (or nearby friendly transports / garrisonable buildings within `650` units) by remaining slot capacity. Ignores Mod weapon-swap containers (`RiderChangeContain` on infantry) and avoids `&E` clashes unless no boarding applies.
+6. **Production Queue Badges & Quick-Clear**: Displays queue counts directly on production buttons; Right-Click cancels queued item, `Shift+Right-Click` cancels all of that type, `Shift+Left-Click` clears all queues (`+N` overflow after 9 slots).
+7. **Center Selected-Unit Composition Strip**: Displays stacked unit-type icons with counts above the control bar (remains visible even when the bottom HUD is collapsed); merges Mod skin/variation clones into 1 icon.
+   - `Left-Click`: Keep 1 unit of this type
+   - `Shift + Left-Click`: Keep all units of this type in the current selection
+   - `Right-Click`: Remove 1 unit of this type
+   - `Shift + Right-Click`: Remove all units of this type
 
-The initial goal of this project is to fix critical bugs and implement improvements while maintaining compatibility with
-the original *Generals* version 1.08 and *Zero Hour* version 1.04. Once we can break retail compatibility, more fixes
-and features will be possible to implement.
+**Base Support & Camera**
+8. **Passive Structure Self-Repair**: Player structures slowly regenerate `1% HP/sec` continuously without requiring a Dozer.
+9. **Defense Range Circles**: Shows weapon range decals while placing or selecting defensive structures.
+10. **Borderless Window & Custom Zoom Height**: Supports `-borderless` / `Options.ini` `Borderless = yes` and adjustable `MaxCameraHeight`.
 
-## Current Focus and Future Plans
+**Engine & Tooling**
+11. **4GB `LARGEADDRESSAWARE` Patch**: `generalszh.exe` is linked with `/LARGEADDRESSAWARE` to prevent out-of-memory crashes in heavy HD Mods.
+12. **Multi-Mod Loading & UTF-8 `.str` Support**: Supports stacking multiple `-mod` `.big`/`.gib` archives, prioritizing Mod `Data\Scripts\*` overrides, and decoding UTF-8 text in `Data\generals.str`.
+13. **`GeneralQoLModLauncher.exe` (Mod Launcher + Hybrid Translator)**:
+    - Scans `Mods\`, `GenLauncherMods\`, Documents `Mods\`, or drag-and-drop `.big`/`.gib`/Mod folders.
+    - Built-in **Online Mod & Text Translator**: reads `.big`/`.gib`/`.csf`/`.str`/`.txt`, protects `&X` hotkeys & `%s`/`%d`/`\n` placeholders, supports key-free public APIs (Edge / Google / MyMemory) + custom LLM APIs (DeepSeek / OpenAI / Gemini / Ollama) with **resumable AI re-refinement**, and exports a non-destructive `!!!Z_ChinesePatch.big` override archive.
 
-Here's an overview of our current focus and future plans
+---
 
-- **Modernizing the Codebase**: Transitioning to modern C++ standards and refactoring old code.
-- **Critical Bug Fixes**: Fixing game-breaking issues (e.g., fullscreen crash).
-- **Minor Bug Fixes**: Addressing minor bugs (e.g., UI issues, graphical glitches).
-- **Cross-Platform Support**: Adding support for more platforms (e.g., Linux, macOS).
-- **Engine Improvements**: Enhancing the game engine to improve performance and stability.
-- **Client-Side Features**: Enhancing the game's client with features such as an improved replay viewer and UI updates.
-- **Multiplayer Improvements**: Implementing a new game server and an upgraded matchmaking lobby.
-- **Tooling Improvements**: Developing new or improving existing tools for modding and game development.
-- **Community-Driven Improvements**: Once the community grows, we plan to incorporate more features, updates, and
-  changes based on player feedback.
+## 中文简介
 
-## Running the Game
+### 核心特性（共 13 项增强）
 
-To run *Generals* or *Zero Hour* using this project, you need to have the original *Command & Conquer: Generals and Zero Hour* game
-installed. The easiest way to get it is through *Command & Conquer The Ultimate Collection*
-on [Steam](https://store.steampowered.com/bundle/39394). Once the game is ready, download the latest version of the
-project from [GitHub Releases](https://github.com/TheSuperHackers/GeneralsGameCode/releases), extract the necessary 
-files, and follow the instructions in the [Wiki](https://github.com/TheSuperHackers/GeneralsGameCode/wiki).
+**操作与微操 QoL**
+1. **无选中智能建造**：不选推土机/工人也能直接摆放建筑，自动指派空闲或最近的建造单位前往施工。
+2. **多建筑合并与全图同类选择**：支持框选/双击同类型建筑统一操作；混合框选优先单位、仅建筑时全选建筑；`W` 键全图选中同类（兼容 Mod 随机造型变体）。
+3. **建筑集结点跟随单位**：出兵建筑右键友军单位设集结点后，新产单位会自动跟随目标移动。
+4. **`A` 键攻击移动恢复**：未与其他快捷键冲突时，选中机动单位按 `A` 进入攻击移动模式。
+5. **`E` 键智能装车 / 驻扎**：选中步兵+载具或附近有空位载具/建筑时，按 `E` 按剩余载量智能分批装载（完美兼容 Mod 中步兵自带 `RiderChangeContain` 的情况，且智能规避 `&E` 冲突）。
+6. **生产队列数字角标 + 右键快清**：建造按钮实时显示队列数量；队列槽支持右键取消、**Shift+右键** 取消整类、**Shift+左键** 清空全队列（超 9 格显示 `+N`）。
+7. **中间编队图标条（自动堆叠）**：界面中下方展示选中兵种图标与数量（收起底栏依然可见），同一兵种的 Mod 换皮变体自动合并为 1 个图标：
+   - `左键`：仅保留 1 个该单位
+   - `Shift + 左键`：仅保留当前队列中的全部该类单位
+   - `右键`：从编队移除 1 个该单位
+   - `Shift + 右键`：彻底移除整类单位图标
 
+**辅助与视距**
+8. **建筑随时被动回血**：己方建筑不需推土机，持续缓慢恢复 `1%/秒` 生命值。
+9. **防御塔攻击范围圈**：建造预览与选中防御建筑时自动显示射程圆环。
+10. **无边框窗口与自由视距**：支持 `-borderless` 无边框窗口及 `MaxCameraHeight` 自由拉高滚轮视距。
 
-## Joining the Community
+**底层与配套工具**
+11. **4GB 大内存补丁（`LARGEADDRESSAWARE`）**：缓解大型高清 Mod 的内存溢出闪退问题。
+12. **多 Mod 叠加与 UTF-8 支持**：支持多 `-mod` 包叠加、优先覆盖 Mod 内 `Data\Scripts\*` 防 AI 卡住，以及 `Data\generals.str` UTF-8 中文解析。
+13. **通用 Mod 启动器 + 联网汉化工作台（`GeneralQoLModLauncher.exe`）**：
+    - 支持扫码/拖入 `.big`/`.gib`/Mod 目录与视距配置；
+    - 内置联网汉化工作台：支持免 Key 公共翻译与 DeepSeek / OpenAI / Gemini 大模型混合翻译、**AI 精修重翻**与断点续翻缓存，导出不破坏原 Mod 文件的最高优先级补丁 `!!!Z_ChinesePatch.big`。
 
-You can chat and discuss the development of the project on our [Discord channel](https://www.community-outpost.com/discord) to get the latest updates,
-report bugs, and contribute to the project!
+---
 
-## Building the Game Yourself
+## Quick Start for Players / 玩家快速安装
 
-We provide support for building the project on Windows and Linux. For detailed build instructions, check the
-[Wiki](https://github.com/TheSuperHackers/GeneralsGameCode/wiki/build_guides), which includes guides for VS6, VS2022,
-Docker, CLion, and links to forks supporting additional versions.
+1. Ensure you have an original copy of *Command & Conquer: Generals – Zero Hour* (Steam / EA App / Retail 1.04) installed.
+   确保电脑已安装原版《命令与征服：将军 - 绝命时刻》（不包含原版或 Mod 游戏资源，需自行安装原版及想玩的 Mod 到 `Mods\` 目录）。
+2. Download the archive from [Releases](https://github.com/dsapur/Generals-Nex/releases).
+3. Extract `generalszh.exe` and `GeneralQoLModLauncher.exe` into your *Zero Hour* installation folder (alongside the original `generals.exe` / `.big` files).
+   将压缩包内的 `generalszh.exe` 和 `GeneralQoLModLauncher.exe` 解压覆盖到《绝命时刻》游戏根目录。
+4. Run `GeneralQoLModLauncher.exe` to play **Vanilla + QoL** or select any Mod in `Mods\` (such as *Zero Hour Enhanced* or *ROTR*).
+   双击运行 `GeneralQoLModLauncher.exe`，即可直接启动原版增强，或勾选 `Mods\` 中的任意 Mod 游玩/一键汉化。
 
-### Quick Start
+---
 
-**Windows (Visual Studio 2022)**
-```bash
+## Building from Source / 开发者源码编译
+
+### Game Executable (`generalszh.exe`)
+**Windows (MSVC / Visual Studio 2022+ Build Tools)**
+```powershell
 cmake --preset win32
-cmake --build build/win32 --config Release
+cmake --build build/win32 --config Release --target z_generals
 ```
 
-**Linux (via Docker)**
-```bash
-./scripts/docker-build.sh              # Build using Docker
-./scripts/docker-install.sh --detect # Install to your game
+### Launcher & Online Translator (`GeneralQoLModLauncher.exe`)
+Requires Windows .NET Framework 4.x (`csc.exe`, built into Windows 10/11):
+```bat
+Tools\GeneralQoLModLauncher\build.bat
 ```
 
-### Dependency management
+---
 
-The repository uses a vcpkg manifest (`vcpkg.json`). Dependency versions come from the `builtin-baseline` commit
-recorded there, with per-port `overrides` when a specific version is required. Update the baseline to pick up new
-versions. GitHub Actions consumes these ports through a vcpkg binary cache backed by a NuGet feed on GitHub
-Packages, keyed by vcpkg's own ABI hashes, so the first CI build warms the feed and subsequent builds pull prebuilt
-binaries instead of re-compiling everything. Pull requests from forks restore from the feed but cannot write to it.
+## License & Credits
 
-### Profiling
-
-Tracy profiling is supported in the CMake presets `win32-profile`, `win32-vcpkg-profile` and `mingw-w64-i686-profile`.
-Use `tracy-profiler.exe` from [Tracy v0.13.1](https://github.com/wolfpld/tracy/releases/tag/v0.13.1).
-If you get an error when using Tracy, try removing `dbghelp.dll` from the game binary directory.
-
-## Contributing
-
-We welcome contributions to the project! If you’re interested in contributing, you need to have knowledge of C++. Join
-the developer chat on Discord for more information on how to get started. Please make sure to read our
-[Contributing Guidelines](CONTRIBUTING.md) before submitting a pull request. You can also check out 
-the [Wiki](https://github.com/TheSuperHackers/GeneralsGameCode/wiki) for more detailed documentation.
-
-
-## License & Legal Disclaimer
-
-EA has not endorsed and does not support this product. All trademarks are the property of their respective owners.
-
-This project is licensed under the [GPL-3.0 License](https://www.gnu.org/licenses/gpl-3.0.html), which allows you to
-freely modify and distribute the source code under the terms of this license. Please see [LICENSE.md](LICENSE.md) 
-for details.
+- Based on [TheSuperHackers/GeneralsGameCode](https://github.com/TheSuperHackers/GeneralsGameCode).
+- Licensed under the [GNU General Public License v3.0](LICENSE.md).
+- EA has not endorsed and does not support this project. All trademarks belong to their respective owners.

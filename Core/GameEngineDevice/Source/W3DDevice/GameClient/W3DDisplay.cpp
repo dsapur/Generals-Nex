@@ -836,6 +836,34 @@ void W3DDisplay::init()
 
 		setWindowed( TheGlobalData->m_windowed );
 
+		if (ApplicationHWnd)
+		{
+			DWORD windowStyle = WS_POPUP | WS_VISIBLE;
+			if (TheGlobalData->m_windowed)
+			{
+				if (!TheGlobalData->m_borderless)
+					windowStyle |= WS_MINIMIZEBOX | WS_SYSMENU | WS_DLGFRAME | WS_CAPTION;
+			}
+			else
+			{
+				windowStyle |= WS_EX_TOPMOST | WS_SYSMENU;
+			}
+			const DWORD currentStyle = (DWORD)GetWindowLong((HWND)ApplicationHWnd, GWL_STYLE);
+			const DWORD currentExStyle = (DWORD)GetWindowLong((HWND)ApplicationHWnd, GWL_EXSTYLE);
+			const Bool needsStyleUpdate = (currentStyle != windowStyle);
+			const Bool needsTopmostClear = TheGlobalData->m_windowed && ((currentExStyle & WS_EX_TOPMOST) != 0);
+			if (needsStyleUpdate || needsTopmostClear || !TheGlobalData->m_windowed)
+			{
+				if (needsStyleUpdate)
+					SetWindowLong((HWND)ApplicationHWnd, GWL_STYLE, windowStyle);
+				SetWindowPos(
+					(HWND)ApplicationHWnd,
+					TheGlobalData->m_windowed ? HWND_NOTOPMOST : HWND_TOPMOST,
+					0, 0, 0, 0,
+					SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+			}
+		}
+
 		// create a 2D renderer helper
 		m_2DRender = NEW Render2DClass;
 		DEBUG_ASSERTCRASH( m_2DRender, ("Cannot create Render2DClass") );

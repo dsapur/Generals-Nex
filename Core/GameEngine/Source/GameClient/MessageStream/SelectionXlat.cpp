@@ -56,6 +56,8 @@
 #include "GameClient/SelectionXlat.h"
 #include "GameClient/TerrainVisual.h"
 
+#include <set>
+
 
 //-----------------------------------------------------------------------------
 //-----------------------------------------------------------------------------
@@ -165,21 +167,8 @@ Bool CanSelectDrawable( const Drawable *draw, Bool dragSelecting )
 		window = window->winGetParent();
 	}
 
-	//
-	// structures cannot be selected by a drag select, you must individually pick them
-	// NOTE that this is really a convenience for the multi select context sensitive UI,
-	// later we might want to allow you to drag select buildings if only one building is
-	// actually in the selection area, but don't forget complications like holding down
-	// a key to "add" to an already existing selection list
-	//
-	// not allowing you to have multiple buildings selected drastically simplifies the
-	// user interface ... including all those context sensitive commands that we
-	// can just assume are for a single building selected.
-	//
-	if( dragSelecting && draw->isKindOf( KINDOF_STRUCTURE ) )
-	{
-		return FALSE;
-	}
+	// Allow structures to be candidates during drag-select; area selection filters
+	// mixed unit+building boxes to prioritize units unless only buildings are boxed.
 
 	// You cannot select something that has a logic override of unselectability or masked
 	if( obj->getStatusBits().testForAny( MAKE_OBJECT_STATUS_MASK2( OBJECT_STATUS_UNSELECTABLE, OBJECT_STATUS_MASKED ) ) )
@@ -622,20 +611,19 @@ GameMessageDisposition SelectionTranslator::onMouseLeftDoubleClick(MAYBE_UNUSED 
 	if (picked == nullptr)
 		return KEEP_MESSAGE;
 
-	if (!picked->isMassSelectable())
+	const Bool isStructureDoubleClick = picked->isKindOf( KINDOF_STRUCTURE ) && picked->isSelectable();
+	if (!picked->isMassSelectable() && !isStructureDoubleClick)
 		return KEEP_MESSAGE;
 
 	Object *pickedObj = picked->getObject();
 
 	// We have to have an object in order to be able to do interesting double click stuff on
-	// him. Also, if it is a structure, it is already selected, so don't select all the units
-	// like him.
+	// him.
 	if (pickedObj == nullptr || !pickedObj->isLocallyControlled())
 		return KEEP_MESSAGE;
 
 	// Ok. The logic is a little bit weird here. What we need to do is deselect everything
 	// except for this one picked thing. Store off the old selection, pick the single clicked thing.
-	// Then if
 	DrawableList listOfSelectedDrawables;
 	if (TheInGameUI->isInPreferSelectionMode()) {
 		listOfSelectedDrawables	= *TheInGameUI->getAllSelectedDrawables();
@@ -659,7 +647,12 @@ GameMessageDisposition SelectionTranslator::onMouseLeftDoubleClick(MAYBE_UNUSED 
 		selectMore->appendBooleanArgument(FALSE);
 		for (DrawableListIt it = listOfSelectedDrawables.begin(); it != listOfSelectedDrawables.end(); ++it) {
 			Drawable *draw = *it;
-			if (draw && draw->isMassSelectable()) {
+			if (!draw || !draw->getObject())
+				continue;
+			const Bool canRestore = isStructureDoubleClick
+				? (draw->isKindOf(KINDOF_STRUCTURE) && draw->isSelectable())
+				: draw->isMassSelectable();
+			if (canRestore) {
 				TheInGameUI->selectDrawable(draw);
 				selectMore->appendObjectIDArgument(draw->getObject()->getID());
 			}
@@ -764,13 +757,15 @@ GameMessageDisposition SelectionTranslator::onMouseLeftClick(MAYBE_UNUSED const 
 	// group.
 
 	Bool addToGroup = TheInGameUI->isInPreferSelectionMode();
+	const Bool currentOnlyBuildings = (si.currentCountMine > 0 && si.currentCountMine == si.currentCountMineBuildings);
+	const Bool newOnlyBuildings = (si.newCountMine > 0 && si.newCountMine == si.newCountMineBuildings);
 
 	if (si.currentCountEnemies > 0 ||
 			si.currentCountCivilians > 0 ||
 			si.currentCountFriends > 0 ||
-			si.currentCountMineBuildings > 0)
+			(si.currentCountMine > 0 && (currentOnlyBuildings != newOnlyBuildings)))
 	{
-		// force a new group creation
+		// force a new group creation (never mix units and buildings)
 		addToGroup = FALSE;
 	}
 
@@ -779,44 +774,28 @@ GameMessageDisposition SelectionTranslator::onMouseLeftClick(MAYBE_UNUSED const 
 	{
 		si.selectMine = TRUE;
 
-		// EXACTLY ONE CLICKED OR DRAGGED BUILDING
-		if ( si.newCountMineBuildings == 1 && si.newCountMine == 1 )
+		// Only buildings in selection -> allow selecting one or multiple buildings
+		if ( si.newCountMineBuildings == si.newCountMine )
 		{
-			addToGroup = FALSE;
 			si.selectMineBuildings = TRUE;
 		}
 		else if ( si.newCountMineBuildings > 0 )////////////// SO SORRY, I KNOW THIS IS MICKEY MOUSE ///////////////////
 		{
-			// What we are after here is to allow the drag select to get the building,
-			// if the other things in the list are going to be ignored anyway
-			// so we find out whether the other things are not selectable
-			// this came up with the new AmericaBuildingFireBase, which shows its contained
-			// but does not let you select them. The selection is propagated to the container
-			// in new code in SelectionInfo.cpp, in the static addDrawableToList();
-			// -Mark Lorenzen, 6/12/03
-			Bool onlyTheOneBuildingIsSelectableAnyway = TRUE;
-			DrawableID buildingID = INVALID_DRAWABLE_ID;
+			// Allow drag select to get buildings if non-building items in the region are unselectable (e.g. FireBase occupants)
+			Bool onlyBuildingsAreSelectableAnyway = TRUE;
 			for (DrawableListIt it = drawablesThatWillSelect.begin(); it != drawablesThatWillSelect.end(); ++it)
 			{
 				const Drawable *d = *it;
-				if ( d->isKindOf( KINDOF_STRUCTURE ) )
+				if ( !d->isKindOf( KINDOF_STRUCTURE ) && d->isSelectable() )
 				{
-					// make sure there is really only the one building in the list, as it may be multiply listed
-
-					if ( buildingID == INVALID_DRAWABLE_ID ) // this is the first building
-						buildingID = d->getID();
-					else if ( buildingID != d->getID() )//oops, more than one building!
-						onlyTheOneBuildingIsSelectableAnyway = FALSE;
-				}
-				else if ( d->isSelectable() )
-					onlyTheOneBuildingIsSelectableAnyway = FALSE;
-
-				if ( ! onlyTheOneBuildingIsSelectableAnyway )
+					onlyBuildingsAreSelectableAnyway = FALSE;
 					break;
+				}
 			}
-			if ( onlyTheOneBuildingIsSelectableAnyway )
+			if ( onlyBuildingsAreSelectableAnyway )
 			{
-				addToGroup = FALSE;
+				if (si.currentCountMine > 0 && !currentOnlyBuildings)
+					addToGroup = FALSE;
 				si.selectMineBuildings = TRUE;
 			}
 		}
@@ -1227,7 +1206,7 @@ GameMessageDisposition SelectionTranslator::onMetaAddTeam(MAYBE_UNUSED const Gam
 	Int group = msg->getType() - GameMessage::MSG_META_ADD_TEAM0;
 	if ( group >= 0 && group < 10 )
 	{
-		DEBUG_LOG(("META: select team %d",group));
+		DEBUG_LOG(("META: shift-append team %d",group));
 
 		UnsignedInt now = timeGetTime();
 		if ( m_lastGroupSelTime == 0 )
@@ -1235,64 +1214,114 @@ GameMessageDisposition SelectionTranslator::onMetaAddTeam(MAYBE_UNUSED const Gam
 			m_lastGroupSelTime = now;
 		}
 
-		// check for double-press to jump view
-
-		if ( now - m_lastGroupSelTime < TheGlobalData->m_doubleClickTimeMS && group == m_lastGroupSelGroup )
+		Player *player = ThePlayerList->getLocalPlayer();
+		if (player)
 		{
-			DEBUG_LOG(("META: DOUBLETAP select team %d",group));
-			Player *player = ThePlayerList->getLocalPlayer();
-			if (player)
+			Squad *selectedSquad = player->getHotkeySquad(group);
+
+			// Collect currently selected locally-controlled objects.
+			VecObjectPtr currentSelected;
+			Bool currentIsStructure = FALSE;
+			const DrawableList *selectedDrawables = TheInGameUI->getAllSelectedDrawables();
+			if (selectedDrawables)
 			{
-				Squad *selectedSquad = player->getHotkeySquad(group);
-				if (selectedSquad != nullptr)
+				for (DrawableListCIt it = selectedDrawables->begin(); it != selectedDrawables->end(); ++it)
 				{
-					const VecObjectPtr& objlist = selectedSquad->getLiveObjects();
-					Int numObjs = objlist.size();
-					if (numObjs > 0)
+					Drawable *d = *it;
+					Object *o = d ? d->getObject() : nullptr;
+					if (o && o->isLocallyControlled() && !o->isEffectivelyDead())
 					{
-						// if there's someone in the group, center the camera on them.
-						TheTacticalView->userLookAt( objlist[numObjs-1]->getDrawable()->getPosition() );
+						if (currentSelected.empty())
+							currentIsStructure = o->isKindOf(KINDOF_STRUCTURE);
+						currentSelected.push_back(o);
 					}
 				}
 			}
 
-		}
-		else
-		{
-
-			Drawable *draw = TheInGameUI->getFirstSelectedDrawable();
-			if( draw && draw->isKindOf( KINDOF_STRUCTURE ) )
+			if (!currentSelected.empty())
 			{
-				//Kris: Jan 12, 2005
-				//Can't select other units if you have a structure selected. So deselect the structure to prevent
-				//group force attack exploit.
-				TheInGameUI->deselectAllDrawables();
-			}
+				// Build merged squad = existing live squad members (matching unit/structure kind) + currentSelected.
+				VecObjectPtr merged;
+				std::set<ObjectID> seenIDs;
+				Bool allCurrentAlreadyInSquad = TRUE;
 
-			// no need to send two messages for selecting the same group.
-			TheMessageStream->appendMessage((GameMessage::Type)(GameMessage::MSG_ADD_TEAM0 + group));
-			Player *player = ThePlayerList->getLocalPlayer();
-			if (player)
-			{
-				Squad *selectedSquad = player->getHotkeySquad(group);
 				if (selectedSquad != nullptr)
 				{
-					const VecObjectPtr& objlist = selectedSquad->getLiveObjects();
-					Int numObjs = objlist.size();
-
-					// TheSuperHackers @bugfix skyaero 22/07/2025 Can't select other units if you have a structure selected. So deselect the structure to prevent group force attack exploit.
-					if (numObjs > 0 && objlist[0]->getDrawable()->isKindOf(KINDOF_STRUCTURE))
+					const VecObjectPtr& existing = selectedSquad->getLiveObjects();
+					for (size_t i = 0; i < existing.size(); ++i)
 					{
-						TheInGameUI->deselectAllDrawables();
+						Object *o = existing[i];
+						if (o && o->getControllingPlayer() == player && !o->isEffectivelyDead() &&
+							(o->isKindOf(KINDOF_STRUCTURE) == currentIsStructure))
+						{
+							if (seenIDs.insert(o->getID()).second)
+								merged.push_back(o);
+						}
 					}
+				}
 
-					for (Int i = 0; i < numObjs; ++i)
+				for (size_t i = 0; i < currentSelected.size(); ++i)
+				{
+					Object *o = currentSelected[i];
+					if (o->isKindOf(KINDOF_STRUCTURE) != currentIsStructure)
+						continue;
+					if (seenIDs.insert(o->getID()).second)
 					{
-						TheInGameUI->selectDrawable(objlist[i]->getDrawable());
+						allCurrentAlreadyInSquad = FALSE;
+						merged.push_back(o);
+					}
+				}
+
+				if (allCurrentAlreadyInSquad &&
+					now - m_lastGroupSelTime < TheGlobalData->m_doubleClickTimeMS &&
+					group == m_lastGroupSelGroup &&
+					!merged.empty())
+				{
+					TheTacticalView->userLookAt( merged.back()->getDrawable()->getPosition() );
+				}
+				else
+				{
+					// Update hotkey squad in logic via standard MSG_CREATE_TEAM* so replays/MP stay consistent.
+					GameMessage *createTeamMsg = TheMessageStream->appendMessage((GameMessage::Type)(GameMessage::MSG_CREATE_TEAM0 + group));
+					TheInGameUI->deselectAllDrawables();
+					GameMessage *selectMsg = TheMessageStream->appendMessage(GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+					selectMsg->appendBooleanArgument(TRUE);
+
+					for (size_t i = 0; i < merged.size(); ++i)
+					{
+						Object *o = merged[i];
+						createTeamMsg->appendObjectIDArgument(o->getID());
+						if (o->getDrawable())
+							TheInGameUI->selectDrawable(o->getDrawable());
+						selectMsg->appendObjectIDArgument(o->getID());
+					}
+				}
+			}
+			else
+			{
+				// Empty selection fallback: select the team or jump camera on double-tap.
+				if ( now - m_lastGroupSelTime < TheGlobalData->m_doubleClickTimeMS && group == m_lastGroupSelGroup )
+				{
+					if (selectedSquad != nullptr)
+					{
+						const VecObjectPtr& objlist = selectedSquad->getLiveObjects();
+						if (!objlist.empty())
+							TheTacticalView->userLookAt( objlist.back()->getDrawable()->getPosition() );
+					}
+				}
+				else if (selectedSquad != nullptr)
+				{
+					TheMessageStream->appendMessage((GameMessage::Type)(GameMessage::MSG_ADD_TEAM0 + group));
+					const VecObjectPtr& objlist = selectedSquad->getLiveObjects();
+					for (size_t i = 0; i < objlist.size(); ++i)
+					{
+						if (objlist[i]->getDrawable())
+							TheInGameUI->selectDrawable(objlist[i]->getDrawable());
 					}
 				}
 			}
 		}
+
 		m_lastGroupSelTime = now;
 		m_lastGroupSelGroup = group;
 	}

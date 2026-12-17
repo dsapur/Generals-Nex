@@ -112,9 +112,9 @@ void SupplyCenterProductionExitUpdate::exitObjectViaDoor( Object *newObj, ExitDo
 		Coord3D tmp; tmp.x = p.X; tmp.y = p.Y; tmp.z = p.Z;
 		exitPath.push_back(tmp);
 
-		if (m_rallyPointExists)
+		if (const Coord3D *rallyPt = getRallyPoint())
 		{
-			exitPath.push_back(m_rallyPoint);
+			exitPath.push_back(*rallyPt);
 		}
 
 		AIUpdateInterface  *ai = newObj->getAIUpdateInterface();

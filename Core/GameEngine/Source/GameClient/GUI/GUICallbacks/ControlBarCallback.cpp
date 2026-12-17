@@ -428,7 +428,7 @@ WindowMsgHandledType ControlBarSystem( GameWindow *window, UnsignedInt msg,
 
 			else if( controlID == buttonLargeID)
 			{
-				TheControlBar->toggleControlBarStage();
+				TheControlBar->togglePinnedBookmark( msg == GBM_SELECTED_RIGHT );
 			}
 			else if( controlID == buttonOptions)
 			{

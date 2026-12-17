@@ -927,6 +927,7 @@ void W3DView::reset()
 	// Just move the camera to zero. It'll get repositioned at the beginning of the next game anyways.
 	Coord3D arbitraryPos = { 0, 0, 0 };
 	setPosition(arbitraryPos);
+	m_maxHeightAboveGround = TheGlobalData->m_maxCameraHeight;
 	setAngleToDefault();
 	setPitchToDefault();
 	setZoomToDefault();
@@ -3719,8 +3720,9 @@ bool W3DView::getDesiredTerrainDrawSize(ICoord2D &dimensions) const
 	}
 
 	const Real cameraPitch = asin(fabs(m_3DCamera->Get_Forward_Dir().Z));
+	const Bool isZoomedHigh = m_currentHeightAboveGround > ViewDefaultMaxHeightAboveTerrain + 10.0f;
 
-	if (cameraPitch > ViewDefaultLowPitchRadians || !m_isUserControlled)
+	if ((cameraPitch > ViewDefaultLowPitchRadians && !isZoomedHigh) || !m_isUserControlled)
 	{
 		// TheSuperHackers @info The scripted camera always uses the regular draw sizes
 		// and uses terrain oversize if it needs to enlarge.
@@ -3729,7 +3731,8 @@ bool W3DView::getDesiredTerrainDrawSize(ICoord2D &dimensions) const
 		return true;
 	}
 
-	// TheSuperHackers @tweak xezon 31/12/2025 Increases visible terrain area when lowering the camera pitch.
+	// TheSuperHackers @tweak xezon 31/12/2025 Increases visible terrain area when lowering the camera pitch
+	// or when zoomed above the retail max camera height.
 	// Note: The default camera pitch in Generals was 37.5, which we prefer to keep the normal draw size for.
 	dimensions.x = WorldHeightMap::LOW_ANGLE_DRAW_WIDTH;
 	dimensions.y = WorldHeightMap::LOW_ANGLE_DRAW_HEIGHT;

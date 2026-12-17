@@ -2264,7 +2264,7 @@ GameMessage::Type CommandTranslator::handlePickUpPrisonerCommand( Drawable *draw
 }
 #endif
 
-GameMessage::Type CommandTranslator::handleSetRallyPointCommand( const Coord3D *pos, CommandEvaluateType type )
+GameMessage::Type CommandTranslator::handleSetRallyPointCommand( const Coord3D *pos, CommandEvaluateType type, ObjectID targetID )
 {
 	GameMessage::Type msgType = GameMessage::MSG_SET_RALLY_POINT;
 
@@ -2277,6 +2277,9 @@ GameMessage::Type CommandTranslator::handleSetRallyPointCommand( const Coord3D *
 				GameMessage *newMsg = TheMessageStream->appendMessage(msgType);
 				newMsg->appendObjectIDArgument(draw->getObject()->getID());
 				newMsg->appendLocationArgument(*pos);
+				if (targetID != INVALID_ID) {
+					newMsg->appendObjectIDArgument(targetID);
+				}
 			}
 		}
 	} else if (type == DO_HINT) {
@@ -2539,9 +2542,12 @@ GameMessage::Type CommandTranslator::evaluateContextCommand( Drawable *draw,
 		return handlePickUpPrisonerCommand( draw, obj, type );
 	}
 #endif
-	else if ( !draw && TheInGameUI->canSelectedObjectsDoAction( InGameUI::ACTIONTYPE_SET_RALLY_POINT, nullptr, InGameUI::SELECTION_ALL, FALSE ))
+	else if ( (!draw || (TheGlobalData->m_useAlternateMouse && !draw->isSelected())) &&
+						TheInGameUI->canSelectedObjectsDoAction( InGameUI::ACTIONTYPE_SET_RALLY_POINT, nullptr, InGameUI::SELECTION_ALL, FALSE ))
 	{
-		return handleSetRallyPointCommand( pos, type );
+		const Coord3D *rallyPos = (draw && obj && !obj->isKindOf(KINDOF_STRUCTURE)) ? draw->getPosition() : pos;
+		ObjectID targetID = (draw && obj && !obj->isKindOf(KINDOF_STRUCTURE)) ? obj->getID() : INVALID_ID;
+		return handleSetRallyPointCommand( rallyPos, type, targetID );
 	}
 	else if( draw && result == ATTACKRESULT_INVALID_SHOT )
 	{
@@ -2596,6 +2602,16 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 		{
 
 			TheInGameUI->selectUnitsMatchingCurrentSelection();
+
+			disp = DESTROY_MESSAGE;
+			break;
+		}
+
+		//-----------------------------------------------------------------------------------------
+		case GameMessage::MSG_META_SELECT_MATCHING_UNITS_ACROSS_MAP:
+		{
+
+			TheInGameUI->selectMatchingAcrossMap();
 
 			disp = DESTROY_MESSAGE;
 			break;
@@ -3133,6 +3149,7 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 			disqualifyingKindofs.set(KINDOF_DOZER);
 			disqualifyingKindofs.set(KINDOF_HARVESTER);
 			disqualifyingKindofs.set(KINDOF_IGNORES_SELECT_ALL);
+			disqualifyingKindofs.set(KINDOF_STRUCTURE);
 			Bool selectAircraft = FALSE;
 
 			if( t == GameMessage::MSG_META_SELECT_ALL_AIRCRAFT )
@@ -3161,7 +3178,10 @@ GameMessageDisposition CommandTranslator::translateGameMessage(const GameMessage
 				}
 			}
 
-			TheInGameUI->selectAllUnitsByType(requiredKindofs, disqualifyingKindofs);
+			if( t == GameMessage::MSG_META_SELECT_ALL )
+				TheInGameUI->selectAllUnitsByTypeAcrossMap(requiredKindofs, disqualifyingKindofs);
+			else
+				TheInGameUI->selectAllUnitsByType(requiredKindofs, disqualifyingKindofs);
 
 			disp = DESTROY_MESSAGE;
 			break;

@@ -345,6 +345,9 @@ enum ExitDoorType CPP_11(: Int)
 class ExitInterface
 {
 public:
+	ExitInterface() : m_rallyTargetID(INVALID_ID), m_hasResolvedRallyPoint(FALSE) { m_resolvedRallyPoint.zero(); }
+	virtual ~ExitInterface() {}
+
 	virtual Bool isExitBusy() const = 0;	///< Contain style exiters are getting the ability to space out exits, so ask this before reserveDoor as a kind of no-commitment check.
 	virtual ExitDoorType reserveDoorForExit( const ThingTemplate* objType, Object *specificObject ) = 0;		///< All types can answer if they are free to exit or not, and you can ask about a specific guy or just exit anything in general
 	virtual void exitObjectViaDoor( Object *newObj, ExitDoorType exitDoor ) = 0;							///< Here is the object for you to exit to the world in your own special way
@@ -355,7 +358,15 @@ public:
 
 	virtual void setRallyPoint( const Coord3D *pos ) = 0;				///< define a "rally point" for units to move towards
 	virtual const Coord3D *getRallyPoint() const = 0;			///< define a "rally point" for units to move towards
+	virtual void setRallyTarget( ObjectID targetID ) { m_rallyTargetID = targetID; m_hasResolvedRallyPoint = FALSE; }
+	virtual ObjectID getRallyTarget() const { return m_rallyTargetID; }
 	virtual Bool useSpawnRallyPoint() const { return FALSE; }
 	virtual Bool getNaturalRallyPoint( Coord3D& rallyPoint, Bool offset = TRUE ) const {rallyPoint.x=rallyPoint.y=rallyPoint.z=0; return false;}	///< get the natural "rally point" for units to move towards
 	virtual Bool getExitPosition( Coord3D& exitPosition ) const {exitPosition.x=exitPosition.y=exitPosition.z=0; return false;};					///< access to the "Door" position of the production object
+
+protected:
+	const Coord3D *resolveRallyPoint( const Coord3D *fallbackPos ) const;
+	mutable ObjectID m_rallyTargetID;
+	mutable Coord3D m_resolvedRallyPoint;
+	mutable Bool m_hasResolvedRallyPoint;
 };

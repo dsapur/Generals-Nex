@@ -129,9 +129,23 @@ static void doMoveTo( Object *obj, const Coord3D *pos )
 
 // ------------------------------------------------------------------------------------------------
 // ------------------------------------------------------------------------------------------------
-static void doSetRallyPoint( Object *obj, const Coord3D& pos )
+static void doSetRallyPoint( Object *obj, const Coord3D& pos, ObjectID targetID = INVALID_ID )
 {
 	Bool isLocalPlayer = obj->isLocallyControlled();
+	Coord3D targetPos = pos;
+	ObjectID validTargetID = INVALID_ID;
+	if (targetID != INVALID_ID && TheGameLogic)
+	{
+		const Object *targetObj = TheGameLogic->findObjectByID(targetID);
+		if (targetObj && !targetObj->isEffectivelyDead() && !targetObj->isDestroyed() && !targetObj->isOffMap())
+		{
+			const Object *posObj = (targetObj->isContained() && targetObj->getContainedBy())
+				? targetObj->getContainedBy()
+				: targetObj;
+			targetPos = *posObj->getPosition();
+			validTargetID = targetID;
+		}
+	}
 
 	//
 	// we must be able to find a path from the object to the point they have chosen, cause setting
@@ -149,7 +163,7 @@ static void doSetRallyPoint( Object *obj, const Coord3D& pos )
 	NameKeyType key = NAMEKEY( "BasicHumanLocomotor" );
 	LocomotorSet locomotorSet;
 	locomotorSet.addLocomotor( TheLocomotorStore->findLocomotorTemplate( key ) );
-	if( TheAI->pathfinder()->clientSafeQuickDoesPathExist( locomotorSet, obj->getPosition(), &pos ) == FALSE )
+	if( TheAI->pathfinder()->clientSafeQuickDoesPathExist( locomotorSet, obj->getPosition(), &targetPos ) == FALSE )
 	{
 
 		// user feedback
@@ -161,7 +175,7 @@ static void doSetRallyPoint( Object *obj, const Coord3D& pos )
 
 			// play the no can do sound
 			static AudioEventRTS rallyNotSet("UnableToSetRallyPoint");
-			rallyNotSet.setPosition(&pos);
+			rallyNotSet.setPosition(&targetPos);
 			rallyNotSet.setPlayerIndex(obj->getControllingPlayer()->getPlayerIndex());
 			TheAudio->addAudioEvent(&rallyNotSet);
 
@@ -183,7 +197,7 @@ static void doSetRallyPoint( Object *obj, const Coord3D& pos )
 
 		// play a sound for setting the rally point
 		static AudioEventRTS rallyPointSet("RallyPointSet");
-		rallyPointSet.setPosition(&pos);
+		rallyPointSet.setPosition(&targetPos);
 		rallyPointSet.setPlayerIndex(obj->getControllingPlayer()->getPlayerIndex());
 		TheAudio->addAudioEvent(&rallyPointSet);
 
@@ -199,7 +213,8 @@ static void doSetRallyPoint( Object *obj, const Coord3D& pos )
 	if( exitInterface )
 	{
 		// set the rally point
-		exitInterface->setRallyPoint( &pos );
+		exitInterface->setRallyPoint( &targetPos );
+		exitInterface->setRallyTarget( validTargetID );
 
 	}
 
@@ -970,6 +985,7 @@ bool GameLogic::onSetRallyPoint(MAYBE_UNUSED GameMessage *msg)
 {
 	Object *obj = findObjectByID( msg->getArgument( 0 )->objectID );
 	Coord3D dest = msg->getArgument( 1 )->location;
+	ObjectID targetID = (msg->getArgumentCount() >= 3) ? msg->getArgument( 2 )->objectID : INVALID_ID;
 
 	if (!obj)
 		return false;
@@ -987,7 +1003,7 @@ bool GameLogic::onSetRallyPoint(MAYBE_UNUSED GameMessage *msg)
 	}
 #endif
 
-	doSetRallyPoint( obj, dest );
+	doSetRallyPoint( obj, dest, targetID );
 
 	return true;
 }

@@ -899,6 +899,19 @@ Bool OptionPreferences::getShowMoneyPerMinute() const
 	return FALSE;
 }
 
+Bool OptionPreferences::getBorderless() const
+{
+	OptionPreferences::const_iterator it = find("Borderless");
+	if (it == end())
+		return TheGlobalData->m_borderless;
+
+	if (stricmp(it->second.str(), "yes") == 0)
+	{
+		return TRUE;
+	}
+	return FALSE;
+}
+
 Real OptionPreferences::getGameWindowTransitionSpeedMultiplier() const
 {
 	OptionPreferences::const_iterator it = find("GameWindowTransitionSpeedMultiplier");

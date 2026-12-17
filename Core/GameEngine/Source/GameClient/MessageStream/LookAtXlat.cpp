@@ -117,7 +117,7 @@ Bool LookAtTranslator::canScrollAtScreenEdge() const
 	if (!TheMouse->isCursorCaptured())
 		return false;
 
-	if (TheDisplay->getWindowed())
+	if (TheDisplay->getWindowed() && !(TheGlobalData && TheGlobalData->m_borderless))
 	{
 		if ((m_screenEdgeScrollMode & ScreenEdgeScrollMode_EnabledInWindowedApp) == 0)
 			return false;
@@ -418,7 +418,8 @@ GameMessageDisposition LookAtTranslator::translateGameMessage(const GameMessage 
 			m_lastMouseMoveTimeMsec = timeGetTime();
 
 			const Real spin = msg->getArgument( 1 )->real;
-			const Real zoom = -spin * View::ZoomHeightPerSecond;
+			const Real heightScale = std::max(1.0f, TheGlobalData->m_maxCameraHeight / ViewDefaultMaxHeightAboveTerrain);
+			const Real zoom = -spin * View::ZoomHeightPerSecond * heightScale;
 			TheTacticalView->userZoom(zoom);
 
 			break;

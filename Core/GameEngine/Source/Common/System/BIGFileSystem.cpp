@@ -105,11 +105,16 @@ void BIGFileSystem::init() {
 	}
 
 #if RTS_ZEROHOUR
-    // load original Generals assets
+    // load original Generals assets (fall back to sibling folders if registry InstallPath is stale/missing)
+    Bool loadedGenerals = FALSE;
     AsciiString installPath;
     GetStringFromGeneralsRegistry("", "InstallPath", installPath );
     if (!installPath.isEmpty())
-      loadArchiveFilesFromDirectory(installPath, "*.big");
+      loadedGenerals = loadArchiveFilesFromDirectory(installPath, "*.big");
+    if (!loadedGenerals)
+      loadedGenerals = loadArchiveFilesFromDirectory("..\\Command and Conquer Generals\\", "*.big");
+    if (!loadedGenerals)
+      loadedGenerals = loadArchiveFilesFromDirectory("..\\Generals\\", "*.big");
 #endif
 }
 
@@ -248,15 +253,28 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 	FilenameList filenameList;
 	TheLocalFileSystem->getFileListInDirectory(dir, "", fileMask, filenameList, TRUE);
 
+	// When overwrite is TRUE, later-inserted archives win; iterate in reverse so earlier
+	// alphabetical prefixes (e.g. "!!Patch.gib" before "!Mod.gib") take highest priority.
+	std::vector<AsciiString> orderedFiles;
+	orderedFiles.reserve(filenameList.size());
+	if (overwrite)
+	{
+		for (FilenameList::const_reverse_iterator rit = filenameList.rbegin(); rit != filenameList.rend(); ++rit)
+			orderedFiles.push_back(*rit);
+	}
+	else
+	{
+		for (FilenameListIter it = filenameList.begin(); it != filenameList.end(); ++it)
+			orderedFiles.push_back(*it);
+	}
+
 	Bool actuallyAdded = FALSE;
-	FilenameListIter it = filenameList.begin();
-	while (it != filenameList.end()) {
+	for (std::vector<AsciiString>::const_iterator it = orderedFiles.begin(); it != orderedFiles.end(); ++it) {
 #if RTS_ZEROHOUR
 		// TheSuperHackers @bugfix bobtista 18/11/2025 Skip duplicate INIZH.big in Data\INI to prevent CRC mismatches.
 		// English, Chinese, and Korean SKUs shipped with two INIZH.big files (one in Run directory, one in Run\Data\INI).
 		// The DeleteFile cleanup doesn't work on EA App/Origin installs because the folder is not writable, so we skip loading it instead.
 		if (it->endsWithNoCase("Data\\INI\\INIZH.big") || it->endsWithNoCase("Data/INI/INIZH.big")) {
-			it++;
 			continue;
 		}
 #endif
@@ -269,7 +287,6 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 				loadIntoDirectoryTree(loaded->second, TRUE);
 				actuallyAdded = TRUE;
 			}
-			it++;
 			continue;
 		}
 
@@ -282,35 +299,58 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 			DEBUG_LOG(("BIGFileSystem::loadArchiveFilesFromDirectory - %s inserted into the archive file map.", (*it).str()));
 			actuallyAdded = TRUE;
 		}
-
-		it++;
 	}
 
 	return actuallyAdded;
 }
 
+extern const std::vector<AsciiString>& getExtraModPaths();
+
 void BIGFileSystem::loadMods()
 {
-	if (TheGlobalData->m_modBIG.isNotEmpty())
-	{
-		ArchiveFile *archiveFile = openArchiveFile(TheGlobalData->m_modBIG.str());
+	auto loadSingleArchive = [this](const AsciiString& archivePath) {
+		ArchiveFile *archiveFile = openArchiveFile(archivePath.str());
 
 		if (archiveFile != nullptr) {
-			DEBUG_LOG(("BIGFileSystem::loadMods - loading %s into the directory tree.", TheGlobalData->m_modBIG.str()));
+			DEBUG_LOG(("BIGFileSystem::loadMods - loading %s into the directory tree.", archivePath.str()));
 			loadIntoDirectoryTree(archiveFile, TRUE);
-			m_archiveFileMap[TheGlobalData->m_modBIG] = archiveFile;
-			DEBUG_LOG(("BIGFileSystem::loadMods - %s inserted into the archive file map.", TheGlobalData->m_modBIG.str()));
+			m_archiveFileMap[archivePath] = archiveFile;
+			DEBUG_LOG(("BIGFileSystem::loadMods - %s inserted into the archive file map.", archivePath.str()));
 		}
 		else
 		{
-			DEBUG_LOG(("BIGFileSystem::loadMods - could not openArchiveFile(%s)", TheGlobalData->m_modBIG.str()));
+			DEBUG_LOG(("BIGFileSystem::loadMods - could not openArchiveFile(%s)", archivePath.str()));
 		}
+	};
+
+	auto loadModDir = [this](const AsciiString& dirPath) {
+		Bool retBig = loadArchiveFilesFromDirectory(dirPath, "*.big", TRUE);
+		Bool retGib = loadArchiveFilesFromDirectory(dirPath, "*.gib", TRUE);
+		MAYBE_UNUSED Bool ret = retBig || retGib;
+		(void)ret;
+		DEBUG_ASSERTLOG(ret, ("loadArchiveFilesFromDirectory(%s) returned FALSE!", dirPath.str()));
+	};
+
+	if (TheGlobalData->m_modBIG.isNotEmpty())
+	{
+		loadSingleArchive(TheGlobalData->m_modBIG);
 	}
 
 	if (TheGlobalData->m_modDir.isNotEmpty())
 	{
-		MAYBE_UNUSED Bool ret = loadArchiveFilesFromDirectory(TheGlobalData->m_modDir, "*.big", TRUE);
-		(void)ret;
-		DEBUG_ASSERTLOG(ret, ("loadArchiveFilesFromDirectory(%s) returned FALSE!", TheGlobalData->m_modDir.str()));
+		loadModDir(TheGlobalData->m_modDir);
+	}
+
+	const std::vector<AsciiString>& extraMods = getExtraModPaths();
+	for (std::vector<AsciiString>::const_iterator it = extraMods.begin(); it != extraMods.end(); ++it)
+	{
+		if (it->endsWith("\\") || it->endsWith("/"))
+		{
+			loadModDir(*it);
+		}
+		else
+		{
+			loadSingleArchive(*it);
+		}
 	}
 }

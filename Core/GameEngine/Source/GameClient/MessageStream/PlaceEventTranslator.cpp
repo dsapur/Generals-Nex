@@ -45,6 +45,8 @@
 
 #include "GameLogic/Module/ProductionUpdate.h"
 
+#include <vector>
+
 
 
 //-------------------------------------------------------------------------------------------------
@@ -186,6 +188,19 @@ GameMessageDisposition PlaceEventTranslator::translateGameMessage(const GameMess
 					break;
 
 				Object *builderObj = TheGameLogic->findObjectByID( TheInGameUI->getPendingPlaceSourceObjectID() );
+				if( builderObj == nullptr && TheControlBar && TheControlBar->isGlobalDozerContext() )
+				{
+					builderObj = TheControlBar->findBestDozerForBuild( build, &worldStart );
+				}
+
+				// Determine whether we should auto-dispatch an idle/nearest dozer without changing player selection.
+				Object *dispatchDozer = builderObj;
+				if( TheControlBar && (TheControlBar->isGlobalDozerContext() || dispatchDozer == nullptr) )
+				{
+					Object *bestDozer = TheControlBar->findBestDozerForBuild( build, &worldStart );
+					if( bestDozer )
+						dispatchDozer = bestDozer;
+				}
 
 				//Kris: September 27, 2002
 				//Make sure we have enough CASH to build it! It's possible that between the
@@ -268,6 +283,32 @@ GameMessageDisposition PlaceEventTranslator::translateGameMessage(const GameMess
 						}
 					}
 
+					// Determine if dispatchDozer differs from the currently selected single object.
+					std::vector<ObjectID> savedSelectionIDs;
+					Bool restoreSelectionAfterConstruct = FALSE;
+					if( dispatchDozer )
+					{
+						const DrawableList *curSel = TheInGameUI->getAllSelectedDrawables();
+						const Bool alreadySoleSelected = (curSel && curSel->size() == 1 &&
+							curSel->front() && curSel->front()->getObject() == dispatchDozer);
+						if( !alreadySoleSelected )
+						{
+							if( curSel )
+							{
+								for( DrawableListCIt it = curSel->begin(); it != curSel->end(); ++it )
+								{
+									Object *selObj = (*it) ? (*it)->getObject() : nullptr;
+									if( selObj && selObj->isLocallyControlled() )
+										savedSelectionIDs.push_back( selObj->getID() );
+								}
+							}
+							GameMessage *selDozerMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+							selDozerMsg->appendBooleanArgument( TRUE );
+							selDozerMsg->appendObjectIDArgument( dispatchDozer->getID() );
+							restoreSelectionAfterConstruct = TRUE;
+						}
+					}
+
 					// create the right kind of message
 					if( isLineBuild )
 						placeMsg = TheMessageStream->appendMessage( GameMessage::MSG_DOZER_CONSTRUCT_LINE );
@@ -282,7 +323,30 @@ GameMessageDisposition PlaceEventTranslator::translateGameMessage(const GameMess
 						placeMsg->appendLocationArgument( worldEnd );
 					}
 
-					pickAndPlayUnitVoiceResponse( TheInGameUI->getAllSelectedDrawables(), placeMsg->getType() );
+					if( dispatchDozer && dispatchDozer->getDrawable() )
+					{
+						DrawableList voiceList;
+						voiceList.push_back( dispatchDozer->getDrawable() );
+						pickAndPlayUnitVoiceResponse( &voiceList, placeMsg->getType() );
+					}
+					else
+					{
+						pickAndPlayUnitVoiceResponse( TheInGameUI->getAllSelectedDrawables(), placeMsg->getType() );
+					}
+
+					if( restoreSelectionAfterConstruct )
+					{
+						GameMessage *restoreMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+						restoreMsg->appendBooleanArgument( TRUE );
+						for( size_t idx = 0; idx < savedSelectionIDs.size(); ++idx )
+							restoreMsg->appendObjectIDArgument( savedSelectionIDs[idx] );
+					}
+
+					if( TheControlBar )
+					{
+						TheControlBar->clearForceGlobalBuildContext();
+						TheControlBar->markUIDirty();
+					}
 
 					// get out of pending placement mode, this will also clear the arrow anchor status
 					TheInGameUI->placeBuildAvailable( nullptr, nullptr );

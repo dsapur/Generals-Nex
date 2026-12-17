@@ -90,6 +90,7 @@
 #include "GameLogic/ScriptEngine.h"
 #include "GameLogic/Weapon.h"
 #include "GameLogic/Module/AIUpdate.h"
+#include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/ContainModule.h"
 #include "GameLogic/Module/AutoDepositUpdate.h"
 #include "GameLogic/Module/StealthUpdate.h"
@@ -725,6 +726,42 @@ void Player::update()
 	if (tunnelSystem)
 		tunnelSystem->healObjects();
 #endif
+
+	if( getPlayerType() == PLAYER_HUMAN && TheGameLogic )
+	{
+		UnsignedInt now = TheGameLogic->getFrame();
+		if( (now % 6) == 0 )
+		{
+			iterateObjects( []( Object *obj, void * )
+			{
+				if( !obj || obj->isEffectivelyDead() )
+					return;
+				if( !obj->isKindOf( KINDOF_STRUCTURE ) )
+					return;
+				if( obj->isKindOf( KINDOF_BRIDGE ) || obj->isKindOf( KINDOF_BRIDGE_TOWER ) || obj->isKindOf( KINDOF_REBUILD_HOLE ) )
+					return;
+				if( obj->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) || obj->testStatus( OBJECT_STATUS_SOLD ) )
+					return;
+
+				const BodyModuleInterface *body = obj->getBodyModule();
+				if( !body )
+					return;
+				const Real health = body->getHealth();
+				const Real maxHealth = body->getMaxHealth();
+				if( maxHealth <= 0.0f || health >= maxHealth - 0.5f )
+					return;
+
+				// Passive building self-repair: 1% of max health per second (half of single-Dozer rate).
+				Real healAmount = maxHealth * (0.01f * 6.0f / (Real)LOGICFRAMES_PER_SECOND);
+				const Real missing = maxHealth - health;
+				if( healAmount > missing )
+					healAmount = missing;
+
+				if( healAmount > 0.0f )
+					obj->attemptHealing( healAmount, obj );
+			}, nullptr );
+		}
+	}
 
 	m_money.updateIncomeBucket();
 }

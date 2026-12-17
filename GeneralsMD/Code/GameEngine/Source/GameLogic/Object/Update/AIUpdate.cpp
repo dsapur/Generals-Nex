@@ -4699,6 +4699,19 @@ Object* AIUpdateInterface::getNextMoodTarget( Bool calledByAI, Bool calledDuring
 
 	Object *newVictim = TheAI->findClosestEnemy(obj, rangeToFindWithin, flags, getAttackInfo());
 
+	// During Attack-Move, if no combat units/defenses (or idle-attackable targets) are in range,
+	// also auto-acquire enemy buildings along the path rather than ignoring non-combat structures.
+	if (!newVictim && !calledDuringIdle && !(flags & AI::ATTACK_BUILDINGS))
+	{
+		AIStateType stateType = getAIStateType();
+		if (stateType == AI_ATTACK_MOVE_TO ||
+			stateType == AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS ||
+			stateType == AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM)
+		{
+			newVictim = TheAI->findClosestEnemy(obj, rangeToFindWithin, flags | AI::ATTACK_BUILDINGS, getAttackInfo());
+		}
+	}
+
 /*
 DEBUG_LOG(("GNMT frame %d: %s %08lx (con %s %08lx) uses range %f, flags %08lx, %s finds %s %08lx",
 	now,

@@ -1664,13 +1664,15 @@ void OpenContain::setRallyPoint( const Coord3D *pos )
 {
 	m_rallyPoint = *pos;
 	m_rallyPointExists = true;
+	m_rallyTargetID = INVALID_ID;
+	m_hasResolvedRallyPoint = FALSE;
 }
 
 //-------------------------------------------------------------------------------------------------
 const Coord3D *OpenContain::getRallyPoint() const
 {
 	if (m_rallyPointExists)
-		return &m_rallyPoint;
+		return resolveRallyPoint(&m_rallyPoint);
 
 #if !RETAIL_COMPATIBLE_CRC
 	// TheSuperHackers @bugfix arcticdolphin 02/03/2026 Use primary exit interface rally point if available.

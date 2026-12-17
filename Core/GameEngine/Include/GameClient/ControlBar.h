@@ -57,6 +57,7 @@ class UpgradeTemplate;
 class ControlBarResizer;
 class GameWindowTransitionsHandler;
 class DisplayString;
+class ProductionEntry;
 
 enum ProductionID CPP_11(: Int);
 
@@ -764,6 +765,14 @@ public:
 	void switchControlBarStage( ControlBarStages stage );
 	void toggleControlBarStage();
 
+	// Modern QoL: CoH-style pinnable/collapsible main UI and dozer-free building helpers
+	void togglePinnedBookmark( Bool toggleGlobalBuildOnly = FALSE );
+	Bool isPinnedMainUI() const { return m_pinnedMainUI; }
+	Bool isGlobalDozerContext() const { return m_usingGlobalDozerContext; }
+	Object *findBestDozerForBuild( const ThingTemplate *whatToBuild, const Coord3D *targetPos = nullptr ) const;
+	void clearForceGlobalBuildContext() { m_forceGlobalBuildContext = FALSE; }
+	const CommandButton *findAttackMoveCommandButton();
+
 	const Image *getStarImage();
 
 	Color getBorderColor(){return m_commandBarBorderColor;}
@@ -845,6 +854,8 @@ protected:
 	void populateCommand( Object *obj );
 	void populateMultiSelect();
 	void populateBuildQueue( Object *producer );
+	void fillBuildQueueSlot( Int windowIndex, Object *producer, const ProductionEntry *production,
+							 const CommandButton *cancelUnitCommand, const CommandButton *cancelUpgradeCommand );
 	void populateStructureInventory( Object *building );
 	void populateBeacon( Object *beacon );
 	void populateUnderConstruction( Object *objectUnderConstruction );
@@ -877,6 +888,11 @@ protected:
 	// methods to help out with each context
 	void updateConstructionTextDisplay( Object *obj );
 	void updateOCLTimerTextDisplay( UnsignedInt totalSeconds, Real percent );
+
+	// Multi-select building production helpers
+	Bool isMultiSelectStructureGroup() const;
+	void populateMultiSelectBuildQueue();
+	void updateMultiSelectBuildQueue();
 
 	void setUpDownImages();
 public:
@@ -952,6 +968,7 @@ protected:
 	{
 		GameWindow *control;											///< window that the GUI control is tied to
 		ProductionType type;											///< type of queue data
+		ObjectID producerObjectID;								///< producer owning this entry (for multi-building queues)
 		union
 		{
 			ProductionID productionID;										///< production id for unit productions
@@ -1038,6 +1055,10 @@ private:
 	Bool m_radarAttackGlowOn;
 	Int m_remainingRadarAttackGlowFrames;
 	GameWindow *m_radarAttackGlowWindow;
+
+	Bool m_pinnedMainUI;													///< Keeps main UI expanded & shows global build menu when idle
+	Bool m_forceGlobalBuildContext;								///< Temporary toggle to show global build menu even with units selected
+	Bool m_usingGlobalDozerContext;								///< TRUE when CP_COMMAND is driven by a background dozer without selecting it
 
 #if defined(RTS_DEBUG)
 	UnsignedInt m_lastFrameMarkedDirty;

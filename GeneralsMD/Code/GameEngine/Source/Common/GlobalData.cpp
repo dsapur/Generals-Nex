@@ -75,6 +75,7 @@ GlobalData* GlobalData::m_theOriginal = nullptr;
 /*static*/ const FieldParse GlobalData::s_GlobalDataFieldParseTable[] =
 {
 	{ "Windowed",									INI::parseBool,				nullptr,			offsetof( GlobalData, m_windowed ) },
+	{ "Borderless",								INI::parseBool,				nullptr,			offsetof( GlobalData, m_borderless ) },
 	{ "XResolution",							INI::parseInt,				nullptr,			offsetof( GlobalData, m_xResolution ) },
 	{ "YResolution",							INI::parseInt,				nullptr,			offsetof( GlobalData, m_yResolution ) },
 	{ "MapName",									INI::parseAsciiString,nullptr,			offsetof( GlobalData, m_mapName ) },
@@ -638,6 +639,7 @@ GlobalData::GlobalData()
 	m_chipSetType = 0;
 	m_headless = FALSE;
 	m_windowed = 0;
+	m_borderless = FALSE;
 	m_xResolution = DEFAULT_DISPLAY_WIDTH;
 	m_yResolution = DEFAULT_DISPLAY_HEIGHT;
 	m_maxShellScreens = 0;
@@ -1250,6 +1252,28 @@ void GlobalData::parseGameDataDefinition( INI* ini )
 
 	TheWritableGlobalData->m_xResolution = xres;
 	TheWritableGlobalData->m_yResolution = yres;
+
+	if (optionPref.getBorderless())
+	{
+		TheWritableGlobalData->m_windowed = TRUE;
+		TheWritableGlobalData->m_borderless = TRUE;
+	}
+
+	// Raise default MaxCameraHeight for modern widescreen visibility, with optional Options.ini override.
+	constexpr Real kDefaultQoLMaxCameraHeight = 560.0f;
+	OptionPreferences::const_iterator camIt = optionPref.find("MaxCameraHeight");
+	if (camIt != optionPref.end())
+	{
+		Real customHeight = (Real)atof(camIt->second.str());
+		if (customHeight >= 200.0f && customHeight <= 1500.0f)
+		{
+			TheWritableGlobalData->m_maxCameraHeight = customHeight;
+		}
+	}
+	else if (TheWritableGlobalData->m_maxCameraHeight < kDefaultQoLMaxCameraHeight)
+	{
+		TheWritableGlobalData->m_maxCameraHeight = kDefaultQoLMaxCameraHeight;
+	}
 }
 
 void GlobalData::parseCustomDefinition()

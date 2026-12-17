@@ -125,6 +125,16 @@ Int parseWin(char *args[], int)
 
 //=============================================================================
 //=============================================================================
+Int parseBorderless(char *args[], int)
+{
+	TheWritableGlobalData->m_windowed = true;
+	TheWritableGlobalData->m_borderless = true;
+
+	return 1;
+}
+
+//=============================================================================
+//=============================================================================
 Int parseNoMusic(char *args[], int)
 {
 	TheWritableGlobalData->m_musicOn = false;
@@ -378,6 +388,7 @@ Int parseNoAudio(char *args[], int)
 Int parseNoWin(char *args[], int)
 {
 	TheWritableGlobalData->m_windowed = false;
+	TheWritableGlobalData->m_borderless = false;
 
 	return 1;
 }
@@ -1103,6 +1114,13 @@ Int parseUpdateImages(char *args[], int num)
 	return 1;
 }
 
+static std::vector<AsciiString> s_extraModPaths;
+
+const std::vector<AsciiString>& getExtraModPaths()
+{
+	return s_extraModPaths;
+}
+
 Int parseMod(char *args[], Int num)
 {
 	if (num > 1)
@@ -1137,12 +1155,26 @@ Int parseMod(char *args[], Int num)
 			if (!modPath.endsWith("\\") && !modPath.endsWith("/"))
 				modPath.concat('\\');
 			DEBUG_LOG(("Mod dir is '%s'.", modPath.str()));
-			TheWritableGlobalData->m_modDir = modPath;
+			if (TheWritableGlobalData->m_modDir.isEmpty())
+			{
+				TheWritableGlobalData->m_modDir = modPath;
+			}
+			else
+			{
+				s_extraModPaths.push_back(modPath);
+			}
 		}
 		else
 		{
 			DEBUG_LOG(("Mod file is '%s'.", modPath.str()));
-			TheWritableGlobalData->m_modBIG = modPath;
+			if (TheWritableGlobalData->m_modBIG.isEmpty())
+			{
+				TheWritableGlobalData->m_modBIG = modPath;
+			}
+			else
+			{
+				s_extraModPaths.push_back(modPath);
+			}
 		}
 
 		return 2;
@@ -1191,6 +1223,8 @@ Int parseClearDebugLevel(char *args[], int num)
 static CommandLineParam paramsForStartup[] =
 {
 	{ "-win", parseWin },
+	{ "-borderless", parseBorderless },
+	{ "-noborder", parseBorderless },
 	{ "-fullscreen", parseNoWin },
 
 	// TheSuperHackers @feature helmutbuhler 11/04/2025
@@ -1224,6 +1258,10 @@ static CommandLineParam paramsForStartup[] =
 // These Params are parsed during Engine Init before INI data is loaded
 static CommandLineParam paramsForEngineInit[] =
 {
+	{ "-win", parseWin },
+	{ "-borderless", parseBorderless },
+	{ "-noborder", parseBorderless },
+	{ "-fullscreen", parseNoWin },
 	{ "-nologo", parseNoLogo }, // TheSuperHackers @tweak Is now available in Release builds.
 	{ "-noshellmap", parseNoShellMap },
 	{ "-noShellAnim", parseNoWindowAnimation }, // TheSuperHackers @tweak Is now available in Release builds.
