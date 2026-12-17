@@ -270,6 +270,19 @@ Bool BIGFileSystem::loadArchiveFilesFromDirectory(AsciiString dir, AsciiString f
 
 	Bool actuallyAdded = FALSE;
 	for (std::vector<AsciiString>::const_iterator it = orderedFiles.begin(); it != orderedFiles.end(); ++it) {
+		if (!overwrite) {
+			// Base game archive discovery scans subdirectories recursively; never sweep Mod folders into Vanilla or other Mods.
+			AsciiString lowerArchive = *it;
+			lowerArchive.toLower();
+			const char *p = lowerArchive.str();
+			if (_strnicmp(p, "mods\\", 5) == 0 || _strnicmp(p, "mods/", 5) == 0 ||
+				_strnicmp(p, "genlaunchermods\\", 16) == 0 || _strnicmp(p, "genlaunchermods/", 16) == 0 ||
+				_strnicmp(p, "genlauncher\\", 12) == 0 || _strnicmp(p, "genlauncher/", 12) == 0 ||
+				strstr(p, "\\mods\\") != nullptr || strstr(p, "/mods/") != nullptr ||
+				strstr(p, "\\genlaunchermods\\") != nullptr || strstr(p, "/genlaunchermods/") != nullptr) {
+				continue;
+			}
+		}
 #if RTS_ZEROHOUR
 		// TheSuperHackers @bugfix bobtista 18/11/2025 Skip duplicate INIZH.big in Data\INI to prevent CRC mismatches.
 		// English, Chinese, and Korean SKUs shipped with two INIZH.big files (one in Run directory, one in Run\Data\INI).
