@@ -195,7 +195,8 @@ namespace GeneralQoLModLauncher
                 uint numLabels = br.ReadUInt32();
                 br.ReadUInt32(); // numStrings
                 br.ReadUInt32(); // skip
-                langId = version >= 2 ? br.ReadUInt32() : 0;
+                uint headerLanguage = br.ReadUInt32();
+                langId = version >= 2 ? headerLanguage : 0;
 
                 for (uint i = 0; i < numLabels; i++)
                 {
@@ -443,6 +444,27 @@ namespace GeneralQoLModLauncher
                    name.Equals("!!!Z_ChinesePatch.gib", StringComparison.OrdinalIgnoreCase);
         }
 
+        internal static string CsfPathForLanguage(string language)
+        {
+            if (string.IsNullOrWhiteSpace(language) || language.Any(c => c < 'A' || c > 'z' || (c > 'Z' && c < 'a')))
+                language = "English";
+            return "Data\\" + language + "\\generals.csf";
+        }
+
+        private static string ActiveCsfPath()
+        {
+            try
+            {
+                using (var hive = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry32))
+                using (var key = hive.OpenSubKey(@"SOFTWARE\Electronic Arts\EA Games\Command and Conquer Generals Zero Hour"))
+                    return CsfPathForLanguage(key == null ? null : key.GetValue("language") as string);
+            }
+            catch (System.Security.SecurityException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+            return CsfPathForLanguage(null);
+        }
+
         private static string GetPatchPath(string directory, bool useGib)
         {
             // Directory mods load .gib after .big, so a .big patch cannot
@@ -523,11 +545,6 @@ namespace GeneralQoLModLauncher
                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
-                if (archives.Count > 0)
-                {
-                    return LoadFromArchives(archives, modPath, modPath);
-                }
-
                 string looseStr = Path.Combine(modPath, "Data\\generals.str");
                 if (File.Exists(looseStr))
                 {
@@ -536,7 +553,7 @@ namespace GeneralQoLModLauncher
                         SourceDescription = "松散 Data\\generals.str",
                         Format = "STR",
                         InternalArchivePath = "Data\\generals.str",
-                        TargetPatchBigPath = Path.Combine(modPath, "!!!Z_ChinesePatch.big"),
+                        DirectOutputPath = Path.Combine(modPath, "generals.zh_CN.str"),
                         Entries = ParseStr(File.ReadAllBytes(looseStr))
                     };
                 }
@@ -544,18 +561,38 @@ namespace GeneralQoLModLauncher
                 string looseCsf = Path.Combine(modPath, "Data\\English\\generals.csf");
                 if (File.Exists(looseCsf))
                 {
-                    uint lang;
-                    var parsedEntries = ParseCsf(File.ReadAllBytes(looseCsf), out lang);
-                    return new LoadedModTextSource
+                    bool hasArchiveStr = false;
+                    foreach (string archive in archives)
                     {
-                        SourceDescription = "松散 Data\\English\\generals.csf",
-                        Format = "CSF",
-                        InternalArchivePath = "Data\\English\\generals.csf",
-                        CsfLanguageId = lang,
-                        TargetPatchBigPath = Path.Combine(modPath, "!!!Z_ChinesePatch.big"),
-                        Entries = parsedEntries
-                    };
+                        try
+                        {
+                            if (BigArchiveTool.ReadEntries(archive).Any(e =>
+                                e.InternalPath.Replace('/', '\\').Equals("Data\\generals.str", StringComparison.OrdinalIgnoreCase)))
+                            {
+                                hasArchiveStr = true;
+                                break;
+                            }
+                        }
+                        catch (IOException) { }
+                    }
+                    if (!hasArchiveStr)
+                    {
+                        uint lang;
+                        var parsedEntries = ParseCsf(File.ReadAllBytes(looseCsf), out lang);
+                        return new LoadedModTextSource
+                        {
+                            SourceDescription = "松散 Data\\English\\generals.csf",
+                            Format = "CSF",
+                            InternalArchivePath = ActiveCsfPath(),
+                            CsfLanguageId = lang,
+                            TargetPatchBigPath = GetPatchPath(modPath, archives.Any(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase))),
+                            Entries = parsedEntries
+                        };
+                    }
                 }
+
+                if (archives.Count > 0)
+                    return LoadFromArchives(archives, modPath, modPath);
             }
 
             throw new FileNotFoundException("未在该 Mod 中找到 generals.str 或 generals.csf 文本表。");
