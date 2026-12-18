@@ -17,7 +17,7 @@
 3. **Unit-Following Rally Points**: Right-click a friendly unit with a production building selected to make newly produced units follow it dynamically.
 4. **Attack-Move (`A`) Restored**: Press `A` to enter attack-move targeting (engages any target along the path unless overridden by an active command button hotkey).
 5. **Smart Transport & Garrison Hotkey (`E`)**: Press `E` with infantry/vehicles selected to distribute passengers across selected transports (or nearby friendly transports / garrisonable buildings within `650` units) by remaining slot capacity. Ignores Mod weapon-swap containers (`RiderChangeContain` on infantry) and avoids `&E` clashes unless no boarding applies.
-6. **Production Queue Badges & Quick-Clear**: Displays queue counts directly on production buttons; Right-Click cancels queued item, `Shift+Right-Click` cancels all of that type, `Shift+Left-Click` clears all queues (`+N` overflow after 9 slots).
+6. **Production Queue Badges & Shift-Left Cancel**: Displays queue counts directly on production buttons (`Shift + Left-Click` on build buttons queues 5); in the right-side build queue (`+N` overflow after 9 slots), `Left-Click` cancels 1 item and `Shift + Left-Click` cancels all queued items of that same type across selected structures.
 7. **Center Selected-Unit Composition Strip**: Displays stacked unit-type icons with counts above the control bar (remains visible even when the bottom HUD is collapsed); merges Mod skin/variation clones into 1 icon.
    - `Left-Click`: Keep 1 unit of this type
    - `Shift + Left-Click`: Keep all units of this type in the current selection
@@ -48,7 +48,7 @@
 3. **建筑集结点跟随单位**：出兵建筑右键友军单位设集结点后，新产单位会自动跟随目标移动。
 4. **`A` 键攻击移动恢复**：未与其他快捷键冲突时，选中机动单位按 `A` 进入攻击移动模式。
 5. **`E` 键智能装车 / 驻扎**：选中步兵+载具或附近有空位载具/建筑时，按 `E` 按剩余载量智能分批装载（完美兼容 Mod 中步兵自带 `RiderChangeContain` 的情况，且智能规避 `&E` 冲突）。
-6. **生产队列数字角标 + 右键快清**：建造按钮实时显示队列数量；队列槽支持右键取消、**Shift+右键** 取消整类、**Shift+左键** 清空全队列（超 9 格显示 `+N`）。
+6. **生产队列角标与批量排产/取消**：建造按钮实时显示排队数量（`Shift + 左键`一次排 5 个）；右侧生产列支持超 9 格显示 `+N`，**左键**取消当前 1 项，**`Shift + 左键`** 取消当前点击同一种类的全部排队项（跨多选同类建筑生效）。
 7. **中间编队图标条（自动堆叠）**：界面中下方展示选中兵种图标与数量（收起底栏依然可见），同一兵种的 Mod 换皮变体自动合并为 1 个图标：
    - `左键`：仅保留 1 个该单位
    - `Shift + 左键`：仅保留当前队列中的全部该类单位
