@@ -1791,6 +1791,7 @@ void ControlBar::update()
 				btnInst.init();
 				btnInst.m_id = s_stripBtnIDs[ b ];
 				btnInst.m_style = GWS_PUSH_BUTTON | GWS_MOUSE_TRACK;
+				btnInst.m_status = WIN_STATUS_ENABLED | WIN_STATUS_IMAGE | WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_USE_OVERLAY_STATES | WIN_STATUS_RIGHT_CLICK | WIN_STATUS_BORDER;
 				btnInst.m_enabledText.color = GameMakeColor( 255, 255, 255, 255 );
 				btnInst.m_enabledText.borderColor = GameMakeColor( 0, 0, 0, 255 );
 				btnInst.m_hiliteText.color = GameMakeColor( 255, 240, 140, 255 );
