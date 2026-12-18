@@ -2,10 +2,12 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Web.Script.Serialization;
 using GeneralQoLModLauncher;
 
+namespace GeneralQoLModLauncher { internal sealed class ModEntry { public string Name, Path, Source; } }
 internal static class LauncherTests
 {
     private static void Check(bool condition, string message)
@@ -39,6 +41,34 @@ internal static class LauncherTests
         Directory.CreateDirectory(root);
         try
         {
+            string mods = Path.Combine(root, "Mods");
+            string rotr = Path.Combine(mods, "ROTR");
+            string han = Path.Combine(mods, "hanpatch");
+            Directory.CreateDirectory(rotr);
+            Directory.CreateDirectory(han);
+            File.WriteAllText(Path.Combine(rotr, "base.gib"), "base");
+            File.WriteAllText(Path.Combine(rotr, "!!Rotr_Intrnl_INI.gib"), "old");
+            File.WriteAllText(Path.Combine(rotr, "!!Rotr_Intrnl_Eng.gib"), "old");
+            File.WriteAllText(Path.Combine(rotr, "shared.big"), "original");
+            File.WriteAllText(Path.Combine(han, "shared.big"), "overlay");
+            var selected = new List<ModEntry> { new ModEntry { Path = han }, new ModEntry { Path = rotr } };
+            var merged = RotrHanpatchMerge.Prepare(mods, selected)[0].Path;
+            Check(File.ReadAllText(Path.Combine(merged, "shared.big")) == "overlay", "Overlay priority");
+            Check(File.ReadAllText(Path.Combine(rotr, "shared.big")) == "original", "Source preserved");
+            Check(!File.Exists(Path.Combine(merged, "!!Rotr_Intrnl_INI.gib")), "Conflicting archive removed from cache");
+            Check(File.Exists(Path.Combine(rotr, "!!Rotr_Intrnl_INI.gib")), "Original archive preserved");
+            Check(RotrHanpatchMerge.Prepare(mods, selected)[0].Path == merged, "Cache reused");
+            File.WriteAllText(Path.Combine(han, "new.txt"), "changed");
+            Check(RotrHanpatchMerge.Prepare(mods, selected)[0].Path != merged, "Cache invalidated");
+            string epa = Path.Combine(mods, "Pacific Alliance");
+            Directory.CreateDirectory(epa);
+            File.WriteAllText(Path.Combine(epa, "epa.big"), "epa");
+            var epaMerged = RotrHanpatchMerge.Prepare(mods, new List<ModEntry> {
+                new ModEntry { Path = rotr }, new ModEntry { Path = epa }
+            })[0].Path;
+            string epaArchive = Directory.GetFiles(epaMerged, "*EPA-epa.big.gib").Single();
+            Check(File.ReadAllText(epaArchive) == "epa", "EPA archive present");
+            Check(File.Exists(Path.Combine(rotr, "base.gib")), "EPA leaves base unchanged");
             string cache = Path.Combine(root, "cache.json");
             var values = new Dictionary<string, string> { { "first", "甲" } };
             TranslatorService.SaveCache(cache, values);

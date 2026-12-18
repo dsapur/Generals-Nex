@@ -377,7 +377,7 @@ namespace GeneralQoLModLauncher
                 // Subdirectories representing individual mods
                 foreach (var subDir in Directory.GetDirectories(rootDir))
                 {
-                    if (seenPaths.Contains(subDir)) continue;
+                    if (RotrHanpatchMerge.IsCacheDirectory(subDir) || seenPaths.Contains(subDir)) continue;
                     var entry = CreateEntryFromPath(subDir, sourceLabel, false);
                     if (entry != null)
                     {
@@ -658,10 +658,23 @@ namespace GeneralQoLModLauncher
             SaveConfig();
             WriteOptionsIni();
 
+            List<ModEntry> launchMods;
+            try
+            {
+                UseWaitCursor = true;
+                launchMods = RotrHanpatchMerge.Prepare(_modsDir, mods);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "准备 ROTR + Hanpatch 失败：\n" + ex.Message, "合并失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            finally { UseWaitCursor = false; }
+
             var args = new List<string>();
             if (_config.Borderless) args.Add("-borderless");
             if (_config.QuickStart) args.Add("-quickstart");
-            foreach (var mod in mods)
+            foreach (var mod in launchMods)
             {
                 args.Add("-mod \"" + mod.Path + "\"");
             }
