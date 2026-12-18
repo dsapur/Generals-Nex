@@ -594,8 +594,8 @@ void ControlBar::fillBuildQueueSlot( Int windowIndex, Object *producer, const Pr
 		m_queueData[ windowIndex ].productionID = production->getProductionID();
 
 		slotWin->winEnable( TRUE );
-		slotWin->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES | WIN_STATUS_RIGHT_CLICK );
-		slotWin->winClearStatus( WIN_STATUS_SHORTCUT_BUTTON );
+		slotWin->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES );
+		slotWin->winClearStatus( WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_RIGHT_CLICK );
 		GadgetButtonSetText( slotWin, L"" );
 		GadgetButtonSetEnabledImage( slotWin, production->getProductionObject()->getButtonImage() );
 
@@ -610,8 +610,8 @@ void ControlBar::fillBuildQueueSlot( Int windowIndex, Object *producer, const Pr
 		m_queueData[ windowIndex ].upgradeToResearch = ut;
 
 		slotWin->winEnable( TRUE );
-		slotWin->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES | WIN_STATUS_RIGHT_CLICK );
-		slotWin->winClearStatus( WIN_STATUS_SHORTCUT_BUTTON );
+		slotWin->winSetStatus( WIN_STATUS_USE_OVERLAY_STATES );
+		slotWin->winClearStatus( WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_RIGHT_CLICK );
 		GadgetButtonSetText( slotWin, L"" );
 		GadgetButtonSetEnabledImage( slotWin, ut->getButtonImage() );
 	}
@@ -1096,6 +1096,7 @@ static UnsignedInt countMatchingQueuedEntries( Object *producer, const CommandBu
 
 void updateProductionButtonQueueBadge( GameWindow *buttonWin, const CommandButton *cmd, Object *singleProducer, Bool isMultiSelect, Bool allowRightClickEnable )
 {
+	(void)allowRightClickEnable;
 	if( !buttonWin )
 		return;
 
@@ -1132,9 +1133,8 @@ void updateProductionButtonQueueBadge( GameWindow *buttonWin, const CommandButto
 		UnicodeString badge;
 		badge.format( L"%u", queuedCount );
 		GadgetButtonSetText( buttonWin, badge );
-		buttonWin->winSetStatus( WIN_STATUS_SHORTCUT_BUTTON | WIN_STATUS_RIGHT_CLICK );
-		if( allowRightClickEnable )
-			buttonWin->winEnable( TRUE );
+		buttonWin->winSetStatus( WIN_STATUS_SHORTCUT_BUTTON );
+		buttonWin->winClearStatus( WIN_STATUS_RIGHT_CLICK );
 	}
 	else
 	{
