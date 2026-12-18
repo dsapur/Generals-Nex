@@ -1713,7 +1713,7 @@ void ControlBar::update()
 					return MSG_HANDLED;
 
 				const Bool removeType = (msg == GBM_SELECTED_RIGHT);
-				const Bool shiftDown = (TheKeyboard && TheKeyboard->isShift());
+				const Bool shiftDown = (TheKeyboard && TheKeyboard->isShift()) || ((GetAsyncKeyState( VK_SHIFT ) & 0x8000) != 0);
 				const DrawableList *curSelected = TheInGameUI->getAllSelectedDrawables();
 				if( !curSelected )
 					return MSG_HANDLED;
@@ -1753,13 +1753,20 @@ void ControlBar::update()
 					return MSG_HANDLED;
 
 				TheInGameUI->deselectAllDrawables();
-				GameMessage *selMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
-				selMsg->appendBooleanArgument( TRUE );
-				for( size_t idx = 0; idx < keptDrawables.size(); ++idx )
+				if( keptDrawables.empty() )
 				{
-					TheInGameUI->selectDrawable( keptDrawables[idx] );
-					if( keptDrawables[idx]->getObject() )
-						selMsg->appendObjectIDArgument( keptDrawables[idx]->getObject()->getID() );
+					TheMessageStream->appendMessage( GameMessage::MSG_DESTROY_SELECTED_GROUP );
+				}
+				else
+				{
+					GameMessage *selMsg = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+					selMsg->appendBooleanArgument( TRUE );
+					for( size_t idx = 0; idx < keptDrawables.size(); ++idx )
+					{
+						TheInGameUI->selectDrawable( keptDrawables[idx] );
+						if( keptDrawables[idx]->getObject() )
+							selMsg->appendObjectIDArgument( keptDrawables[idx]->getObject()->getID() );
+					}
 				}
 
 				return MSG_HANDLED;
@@ -1772,7 +1779,7 @@ void ControlBar::update()
 			panelInst.m_enabledDrawData[0].color = GameMakeColor( 14, 24, 38, 215 );
 			panelInst.m_enabledDrawData[0].borderColor = GameMakeColor( 95, 140, 185, 240 );
 
-			stripParent = TheWindowManager->winCreate( nullptr, WIN_STATUS_ENABLED | WIN_STATUS_BORDER | WIN_STATUS_HIDDEN,
+			stripParent = TheWindowManager->winCreate( nullptr, WIN_STATUS_ENABLED | WIN_STATUS_BORDER | WIN_STATUS_HIDDEN | WIN_STATUS_ABOVE,
 				0, 0, 100, 48, unitStripSystemCallback, &panelInst );
 			if( !stripParent )
 				break;

@@ -339,7 +339,7 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 	TheInGameUI->placeBuildAvailable( nullptr, nullptr );
 
 	const Bool isRightClick = (gadgetMessage == GBM_SELECTED_RIGHT);
-	const Bool isShiftDown = (TheKeyboard && TheKeyboard->isShift());
+	const Bool isShiftDown = (TheKeyboard && TheKeyboard->isShift()) || ((GetAsyncKeyState( VK_SHIFT ) & 0x8000) != 0);
 
 	//Play any available unit specific sound for button
 	Player *player = ThePlayerList->getLocalPlayer();
@@ -669,7 +669,7 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 				break;
 
 			// Shift-click queues 5 units at once (e.g., 5 selected buildings => 1 unit each); normal click queues 1.
-			const Int requestedCount = (TheKeyboard && TheKeyboard->isShift()) ? 5 : 1;
+			const Int requestedCount = isShiftDown ? 5 : 1;
 			Player *localPlayer = ThePlayerList->getLocalPlayer();
 			const Int unitCost = localPlayer ? whatToBuild->calcCostToBuild( localPlayer ) : 0;
 			Int remainingMoney = (localPlayer && localPlayer->getMoney()) ? (Int)localPlayer->getMoney()->countMoney() : 0;
