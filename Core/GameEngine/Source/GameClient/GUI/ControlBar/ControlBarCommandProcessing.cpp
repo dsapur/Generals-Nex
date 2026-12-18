@@ -166,8 +166,10 @@ void emitCancelItems( const std::vector<QueuedCancelItem> &items, Object *curren
 		emitLogicSelectionIDs( savedSelection );
 }
 
-void cancelAllQueuedAcrossSelection( Object *singleObj, Bool isMultiSelect )
+void cancelMatchingUnitQueuedAcrossSelection( Object *singleObj, Bool isMultiSelect, const ThingTemplate *whatToBuild )
 {
+	if( !whatToBuild )
+		return;
 	std::vector<Object *> producers;
 	collectSelectedProducers( singleObj, isMultiSelect, producers );
 	std::vector<QueuedCancelItem> items;
@@ -178,23 +180,48 @@ void cancelAllQueuedAcrossSelection( Object *singleObj, Bool isMultiSelect )
 			continue;
 		for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
 		{
-			QueuedCancelItem item;
-			item.producerID = producers[p]->getID();
-			if( entry->getProductionType() == PRODUCTION_UNIT )
+			if( entry->getProductionType() == PRODUCTION_UNIT && entry->getProductionObject() == whatToBuild )
 			{
+				QueuedCancelItem item;
+				item.producerID = producers[p]->getID();
 				item.isUnit = TRUE;
 				item.productionID = entry->getProductionID();
 				item.upgradeT = nullptr;
 				items.push_back( item );
 			}
-			else if( entry->getProductionType() == PRODUCTION_UPGRADE && entry->getProductionUpgrade() )
+		}
+	}
+	emitCancelItems( items, singleObj, isMultiSelect );
+}
+
+void cancelMatchingUpgradeQueuedAcrossSelection( Object *singleObj, Bool isMultiSelect, const UpgradeTemplate *upgradeT, Bool cancelAll )
+{
+	if( !upgradeT )
+		return;
+	std::vector<Object *> producers;
+	collectSelectedProducers( singleObj, isMultiSelect, producers );
+	std::vector<QueuedCancelItem> items;
+	for( size_t p = 0; p < producers.size(); ++p )
+	{
+		ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
+		if( !pu )
+			continue;
+		for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+		{
+			if( entry->getProductionType() == PRODUCTION_UPGRADE && entry->getProductionUpgrade() == upgradeT )
 			{
+				QueuedCancelItem item;
+				item.producerID = producers[p]->getID();
 				item.isUnit = FALSE;
 				item.productionID = (ProductionID)0;
-				item.upgradeT = entry->getProductionUpgrade();
+				item.upgradeT = upgradeT;
 				items.push_back( item );
+				if( !cancelAll )
+					break;
 			}
 		}
+		if( !cancelAll && !items.empty() )
+			break;
 	}
 	emitCancelItems( items, singleObj, isMultiSelect );
 }
@@ -552,32 +579,16 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 
 			if( isRightClick )
 			{
+				if( isShiftDown )
+				{
+					cancelMatchingUnitQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, whatToBuild );
+					break;
+				}
+
 				std::vector<Object *> producers;
 				collectSelectedProducers( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, producers );
 				std::vector<QueuedCancelItem> items;
 
-				if( isShiftDown )
-				{
-					for( size_t p = 0; p < producers.size(); ++p )
-					{
-						ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
-						if( !pu )
-							continue;
-						for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
-						{
-							if( entry->getProductionType() == PRODUCTION_UNIT && entry->getProductionObject() == whatToBuild )
-							{
-								QueuedCancelItem item;
-								item.producerID = producers[p]->getID();
-								item.isUnit = TRUE;
-								item.productionID = entry->getProductionID();
-								item.upgradeT = nullptr;
-								items.push_back( item );
-							}
-						}
-					}
-				}
-				else
 				{
 					// Cancel one tail-most matching entry from the producer with the longest queue.
 					Int bestQueueCount = -1;
@@ -817,12 +828,6 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		//---------------------------------------------------------------------------------------------
 		case GUI_COMMAND_CANCEL_UNIT_BUILD:
 		{
-			if( isShiftDown )
-			{
-				cancelAllQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
-				break;
-			}
-
 			Int i;
 
 			// find out which index (i) in the queue represents the button clicked
@@ -857,6 +862,25 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 			if( !producer->isLocallyControlled() )
 				break;
 
+			if( isShiftDown )
+			{
+				const ThingTemplate *whatToBuild = nullptr;
+				ProductionUpdateInterface *pu = producer->getProductionUpdateInterface();
+				if( pu )
+				{
+					for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
+					{
+						if( entry->getProductionType() == PRODUCTION_UNIT && entry->getProductionID() == productionIDToCancel )
+						{
+							whatToBuild = entry->getProductionObject();
+							break;
+						}
+					}
+				}
+				cancelMatchingUnitQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, whatToBuild );
+				break;
+			}
+
 			if( m_currContext == CB_CONTEXT_MULTI_SELECT || producer != obj )
 			{
 				std::vector<ObjectID> savedSelection;
@@ -888,34 +912,7 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 
 			if( isRightClick )
 			{
-				if( upgradeT == nullptr )
-					break;
-				std::vector<Object *> producers;
-				collectSelectedProducers( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, producers );
-				std::vector<QueuedCancelItem> items;
-				for( size_t p = 0; p < producers.size(); ++p )
-				{
-					ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
-					if( !pu )
-						continue;
-					for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
-					{
-						if( entry->getProductionType() == PRODUCTION_UPGRADE && entry->getProductionUpgrade() == upgradeT )
-						{
-							QueuedCancelItem item;
-							item.producerID = producers[p]->getID();
-							item.isUnit = FALSE;
-							item.productionID = (ProductionID)0;
-							item.upgradeT = upgradeT;
-							items.push_back( item );
-							if( !isShiftDown )
-								break;
-						}
-					}
-					if( !isShiftDown && !items.empty() )
-						break;
-				}
-				emitCancelItems( items, obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
+				cancelMatchingUpgradeQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, upgradeT, isShiftDown );
 				break;
 			}
 
@@ -982,32 +979,7 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 
 			if( isRightClick )
 			{
-				std::vector<Object *> producers;
-				collectSelectedProducers( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, producers );
-				std::vector<QueuedCancelItem> items;
-				for( size_t p = 0; p < producers.size(); ++p )
-				{
-					ProductionUpdateInterface *pu = producers[p]->getProductionUpdateInterface();
-					if( !pu )
-						continue;
-					for( const ProductionEntry *entry = pu->firstProduction(); entry != nullptr; entry = pu->nextProduction( entry ) )
-					{
-						if( entry->getProductionType() == PRODUCTION_UPGRADE && entry->getProductionUpgrade() == upgradeT )
-						{
-							QueuedCancelItem item;
-							item.producerID = producers[p]->getID();
-							item.isUnit = FALSE;
-							item.productionID = (ProductionID)0;
-							item.upgradeT = upgradeT;
-							items.push_back( item );
-							if( !isShiftDown )
-								break;
-						}
-					}
-					if( !isShiftDown && !items.empty() )
-						break;
-				}
-				emitCancelItems( items, obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
+				cancelMatchingUpgradeQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, upgradeT, isShiftDown );
 				break;
 			}
 
@@ -1073,12 +1045,6 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 		//---------------------------------------------------------------------------------------------
 		case GUI_COMMAND_CANCEL_UPGRADE:
 		{
-			if( isShiftDown )
-			{
-				cancelAllQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT );
-				break;
-			}
-
 			Int i;
 
 			// find out which index (i) in the queue represents the button clicked
@@ -1101,6 +1067,12 @@ CBCommandStatus ControlBar::processCommandUI( GameWindow *control,
 
 			// get the upgrade to cancel
 			const UpgradeTemplate *upgradeT = m_queueData[ i ].upgradeToResearch;
+
+			if( isShiftDown )
+			{
+				cancelMatchingUpgradeQueuedAcrossSelection( obj, m_currContext == CB_CONTEXT_MULTI_SELECT, upgradeT, TRUE );
+				break;
+			}
 
 			// get the object that is the producer (supports multi-building queue entries)
 			Object *producer = (m_queueData[ i ].producerObjectID != INVALID_ID)

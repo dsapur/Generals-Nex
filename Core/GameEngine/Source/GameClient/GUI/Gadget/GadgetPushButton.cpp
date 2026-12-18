@@ -275,6 +275,11 @@ WindowMsgHandledType GadgetPushButtonInput( GameWindow *window,
 
 					// just select as normal
 					BitSet( instData->m_state, WIN_STATE_SELECTED );
+					if( buttonTriggersOnMouseDown( window ) )
+					{
+						TheWindowManager->winSendSystemMsg( instData->getOwner(), GBM_SELECTED_RIGHT,
+																								(WindowMsgData)window, mData1 );
+					}
 
 				}
 
@@ -302,8 +307,11 @@ WindowMsgHandledType GadgetPushButtonInput( GameWindow *window,
 						BitIsSet( window->winGetStatus(), WIN_STATUS_CHECK_LIKE ) == FALSE )
 				{
 
-					TheWindowManager->winSendSystemMsg( instData->getOwner(), GBM_SELECTED_RIGHT,
-																							(WindowMsgData)window, mData1 );
+					if( !buttonTriggersOnMouseDown( window ) )
+					{
+						TheWindowManager->winSendSystemMsg( instData->getOwner(), GBM_SELECTED_RIGHT,
+																								(WindowMsgData)window, mData1 );
+					}
 
 					BitClear( instData->m_state, WIN_STATE_SELECTED );
 
