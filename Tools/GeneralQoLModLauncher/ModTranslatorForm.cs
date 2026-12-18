@@ -12,6 +12,8 @@ namespace GeneralQoLModLauncher
 {
     internal sealed class ModTranslatorForm : Form
     {
+        private bool _closeAfterTranslation;
+        private Exception _progressSaveError;
         private readonly string _cachePath;
         private readonly string _llmDonePath;
         private readonly TranslatorConfig _translatorConfig;
@@ -588,6 +590,30 @@ namespace GeneralQoLModLauncher
             }
         }
 
+        private void SaveProgress()
+        {
+            lock (_cache)
+            {
+                try
+                {
+                    TranslatorService.SaveCache(_cachePath, _cache);
+                    TranslatorService.SaveStringSet(_llmDonePath, _llmDoneKeys);
+                    _progressSaveError = null;
+                }
+                catch (Exception ex)
+                {
+                    _progressSaveError = ex;
+                }
+            }
+        }
+
+        private void ReportProgressSaveError()
+        {
+            if (_progressSaveError != null)
+                MessageBox.Show(this, "保存翻译进度失败，请检查磁盘空间和文件权限。\n" + _progressSaveError.Message,
+                    "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
         private void UpdateSummaryLabel()
         {
             if (_source == null) return;
@@ -660,7 +686,7 @@ namespace GeneralQoLModLauncher
 
         private void OnRowDoubleClick(object sender, EventArgs e)
         {
-            if (_source == null || _listView.SelectedIndices.Count == 0) return;
+            if (_isTranslating || _source == null || _listView.SelectedIndices.Count == 0) return;
             int visIdx = _listView.SelectedIndices[0];
             if (visIdx < 0 || visIdx >= _filteredIndices.Count) return;
             var entry = _source.Entries[_filteredIndices[visIdx]];
@@ -699,8 +725,8 @@ namespace GeneralQoLModLauncher
                     {
                         _cache[entry.SourceText] = entry.Text;
                         _llmDoneKeys.Add(entry.SourceText);
-                        TranslatorService.SaveCache(_cachePath, _cache);
-                        TranslatorService.SaveStringSet(_llmDonePath, _llmDoneKeys);
+                        SaveProgress();
+                        ReportProgressSaveError();
                     }
                     _listView.Invalidate();
                     UpdateSummaryLabel();
@@ -773,6 +799,8 @@ namespace GeneralQoLModLauncher
             }
 
             _isTranslating = true;
+            _btnExportPatch.Enabled = false;
+            _btnRemovePatch.Enabled = false;
             _btnStart.Enabled = false;
             _btnStop.Enabled = true;
             _cts = new CancellationTokenSource();
@@ -833,8 +861,7 @@ namespace GeneralQoLModLauncher
                         {
                             lock (_cache)
                             {
-                                TranslatorService.SaveCache(_cachePath, _cache);
-                                TranslatorService.SaveStringSet(_llmDonePath, _llmDoneKeys);
+                                SaveProgress();
                             }
                         }
 
@@ -855,8 +882,7 @@ namespace GeneralQoLModLauncher
 
                 lock (_cache)
                 {
-                    TranslatorService.SaveCache(_cachePath, _cache);
-                    TranslatorService.SaveStringSet(_llmDonePath, _llmDoneKeys);
+                    SaveProgress();
                 }
                 _lblStatus.Text = string.Format("联网翻译全部完成！共处理 {0} 条，可点击右下角写入 Mod 补丁包。", total);
                 RebuildFilter();
@@ -865,8 +891,7 @@ namespace GeneralQoLModLauncher
             {
                 lock (_cache)
                 {
-                    TranslatorService.SaveCache(_cachePath, _cache);
-                    TranslatorService.SaveStringSet(_llmDonePath, _llmDoneKeys);
+                    SaveProgress();
                 }
                 _lblStatus.Text = string.Format("已手动停止：已保存 {0} / {1} 条进度至本地缓存，下次可继续断点续翻。", completed, total);
                 RebuildFilter();
@@ -875,8 +900,7 @@ namespace GeneralQoLModLauncher
             {
                 lock (_cache)
                 {
-                    TranslatorService.SaveCache(_cachePath, _cache);
-                    TranslatorService.SaveStringSet(_llmDonePath, _llmDoneKeys);
+                    SaveProgress();
                 }
                 _lblStatus.Text = "翻译中断：" + ex.Message;
                 MessageBox.Show(this, "翻译过程出错（已完成部分已自动保存）：\n\n" + ex.Message, "联网翻译异常", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -886,6 +910,18 @@ namespace GeneralQoLModLauncher
                 _isTranslating = false;
                 _btnStart.Enabled = true;
                 _btnStop.Enabled = false;
+                _btnExportPatch.Enabled = true;
+                _btnRemovePatch.Enabled = _source != null && !string.IsNullOrEmpty(_source.TargetPatchBigPath) &&
+                    (File.Exists(_source.TargetPatchBigPath) ||
+                     (Path.GetExtension(_source.TargetPatchBigPath).Equals(".gib", StringComparison.OrdinalIgnoreCase) &&
+                      File.Exists(Path.ChangeExtension(_source.TargetPatchBigPath, ".big"))));
+                if (_progressSaveError != null)
+                {
+                    _closeAfterTranslation = false;
+                    ReportProgressSaveError();
+                }
+                else if (_closeAfterTranslation && !IsDisposed)
+                    BeginInvoke((Action)Close);
             }
         }
 
@@ -896,6 +932,7 @@ namespace GeneralQoLModLauncher
 
         private void RemoveChinesePatch()
         {
+            if (_isTranslating) return;
             if (_source == null || string.IsNullOrEmpty(_source.TargetPatchBigPath))
                 return;
 
@@ -916,6 +953,7 @@ namespace GeneralQoLModLauncher
 
         private void ExportResult(bool askSavePath)
         {
+            if (_isTranslating) return;
             if (_source == null)
             {
                 MessageBox.Show(this, "当前没有可导出的内容。", "提示");
@@ -1095,7 +1133,24 @@ namespace GeneralQoLModLauncher
         private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
             if (_isTranslating && _cts != null)
+            {
+                e.Cancel = true;
+                _closeAfterTranslation = true;
                 _cts.Cancel();
+                _lblStatus.Text = "正在停止翻译并保存进度…";
+                return;
+            }
+            if (_progressSaveError != null)
+            {
+                SaveProgress();
+                if (_progressSaveError != null && MessageBox.Show(this,
+                    "翻译进度仍未保存。是否仍要关闭？\n" + _progressSaveError.Message,
+                    "保存失败", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
+            }
             SyncUiToTranslatorConfig();
         }
     }

@@ -112,17 +112,27 @@ namespace GeneralQoLModLauncher
             return dict;
         }
 
-        public static void SaveCache(string cachePath, Dictionary<string, string> cache)
+        private static void WriteProgressFile(string path, string content)
         {
+            if (string.IsNullOrEmpty(path)) return;
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                string dir = Path.GetDirectoryName(cachePath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-                string json = Json.Serialize(cache);
-                File.WriteAllText(cachePath, json, new UTF8Encoding(false));
+                File.WriteAllText(temp, content, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
             }
-            catch { }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+        }
+
+        public static void SaveCache(string cachePath, Dictionary<string, string> cache)
+        {
+            WriteProgressFile(cachePath, Json.Serialize(cache));
         }
 
         public static HashSet<string> LoadStringSet(string path)
@@ -148,15 +158,7 @@ namespace GeneralQoLModLauncher
 
         public static void SaveStringSet(string path, HashSet<string> set)
         {
-            try
-            {
-                if (string.IsNullOrEmpty(path) || set == null) return;
-                string dir = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                    Directory.CreateDirectory(dir);
-                File.WriteAllText(path, Json.Serialize(set.ToList()), new UTF8Encoding(false));
-            }
-            catch { }
+            if (set != null) WriteProgressFile(path, Json.Serialize(set.ToList()));
         }
 
         public static bool NeedsTranslation(string text)
@@ -178,9 +180,12 @@ namespace GeneralQoLModLauncher
             if (!hasLatin) return false;
             if (hasCjk)
             {
-                // Already mostly Chinese unless very long mixed text without CJK ratio
                 int cjkCount = t.Count(ch => ch >= 0x4E00 && ch <= 0x9FFF);
-                if (cjkCount >= 2) return false;
+                int latinCount = t.Count(ch => (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'));
+                // A long English sentence mixed with a few Chinese characters
+                // still needs translation. Keep short names and acronyms intact.
+                if (cjkCount >= 2 && !(latinCount >= 20 && latinCount > cjkCount * 2 &&
+                    Regex.Matches(t, @"[A-Za-z]{2,}").Count >= 3)) return false;
             }
             return true;
         }
@@ -368,7 +373,7 @@ namespace GeneralQoLModLauncher
                 "Rules:\n" +
                 "1. Keep ALL placeholder markers like [[T0]], [[T1]] completely unchanged.\n" +
                 "2. Preserve game faction/unit accuracy (USA=美国, NATO=北约, China=中国, GLA=全球解放军, GIN=全球起义军, Dozer=推土机, Skirmish=遭遇战).\n" +
-                "3. Return ONLY a valid JSON array of strings in the exact same order and exact length (" + texts.Count + "). No markdown fences, no commentary.";
+                "3. Return ONLY a valid JSON array of objects, each with the original numeric id and translated text, with exactly (" + texts.Count + ") items. Preserve each id. No markdown fences, no commentary.";
 
             string userPrompt = "Translate this JSON list of " + texts.Count + " game strings to Simplified Chinese:\n" +
                                 Json.Serialize(numberedInput);
@@ -403,54 +408,65 @@ namespace GeneralQoLModLauncher
                 content = content.Trim();
             }
 
+            return ParseLlmContent(content, texts.Count);
+        }
+
+        internal static List<string> ParseLlmContent(string content, int expectedCount)
+        {
             System.Collections.ArrayList arr = null;
             try
             {
                 object parsed = Json.DeserializeObject(content);
-                arr = parsed as System.Collections.ArrayList;
-                if (arr == null)
+                var sequence = parsed as System.Collections.IList;
+                if (sequence != null) arr = new System.Collections.ArrayList(sequence);
+                var wrap = parsed as Dictionary<string, object>;
+                if (arr == null && wrap != null)
                 {
-                    var wrap = parsed as Dictionary<string, object>;
-                    if (wrap != null)
+                    foreach (var kv in wrap)
                     {
-                        foreach (var kv in wrap)
+                        var list = kv.Value as System.Collections.IList;
+                        if (list != null)
                         {
-                            if (kv.Value is System.Collections.ArrayList)
-                            {
-                                arr = (System.Collections.ArrayList)kv.Value;
-                                break;
-                            }
+                            arr = new System.Collections.ArrayList(list);
+                            break;
                         }
                     }
                 }
             }
             catch { }
-
             if (arr == null)
             {
                 int openBracket = content.IndexOf('[');
                 int closeBracket = content.LastIndexOf(']');
                 if (openBracket >= 0 && closeBracket > openBracket)
-                {
-                    string slice = content.Substring(openBracket, closeBracket - openBracket + 1);
-                    arr = Json.Deserialize<System.Collections.ArrayList>(slice);
-                }
+                    arr = Json.Deserialize<System.Collections.ArrayList>(content.Substring(openBracket, closeBracket - openBracket + 1));
             }
+            return ParseLlmResults(arr, expectedCount);
+        }
 
-            if (arr == null || arr.Count != texts.Count)
-                throw new Exception("大模型返回条目数量不一致 (" + (arr == null ? 0 : arr.Count) + "/" + texts.Count + ")。");
+        internal static List<string> ParseLlmResults(System.Collections.ArrayList items, int expectedCount)
+        {
+            if (items == null || items.Count != expectedCount)
+                throw new Exception("大模型返回条目数量不一致。");
 
-            var results = new List<string>(texts.Count);
-            for (int i = 0; i < arr.Count; i++)
+            var results = new string[expectedCount];
+            foreach (object item in items)
             {
-                object item = arr[i];
-                var dict = item as Dictionary<string, object>;
-                if (dict != null && dict.ContainsKey("text"))
-                    results.Add((dict["text"] ?? "").ToString());
-                else
-                    results.Add((item ?? "").ToString());
+                var entry = item as Dictionary<string, object>;
+                object idValue;
+                object textValue;
+                if (entry == null || !entry.TryGetValue("id", out idValue) ||
+                    !entry.TryGetValue("text", out textValue) || !(textValue is string))
+                    throw new Exception("大模型返回的条目缺少 id 或 text。");
+
+                int id;
+                if (!int.TryParse(Convert.ToString(idValue, System.Globalization.CultureInfo.InvariantCulture),
+                    System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out id) ||
+                    id < 0 || id >= expectedCount || results[id] != null || string.IsNullOrWhiteSpace((string)textValue))
+                    throw new Exception("大模型返回的条目 id 重复、越界或译文为空。");
+                results[id] = (string)textValue;
             }
-            return results;
+            return results.ToList();
         }
 
         private static List<string> CallFreeEnginesBatch(
