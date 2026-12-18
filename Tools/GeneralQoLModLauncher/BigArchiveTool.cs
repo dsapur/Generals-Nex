@@ -436,6 +436,21 @@ namespace GeneralQoLModLauncher
             }
         }
 
+        public static bool IsChinesePatch(string path)
+        {
+            string name = Path.GetFileName(path);
+            return name.Equals("!!!Z_ChinesePatch.big", StringComparison.OrdinalIgnoreCase) ||
+                   name.Equals("!!!Z_ChinesePatch.gib", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string GetPatchPath(string directory, bool useGib)
+        {
+            // Directory mods load .gib after .big, so a .big patch cannot
+            // override a string table supplied by a .gib archive.
+            string gibPath = Path.Combine(directory, "!!!Z_ChinesePatch.gib");
+            return useGib || File.Exists(gibPath) ? gibPath : Path.Combine(directory, "!!!Z_ChinesePatch.big");
+        }
+
         public static LoadedModTextSource LoadFromModPath(string modPath)
         {
             if (string.IsNullOrEmpty(modPath))
@@ -504,7 +519,7 @@ namespace GeneralQoLModLauncher
                 // Check loose Data\generals.str or Data\English\generals.csf or archives sorted like BIGFileSystem
                 var archives = Directory.GetFiles(modPath, "*.*", SearchOption.AllDirectories)
                     .Where(f => (f.EndsWith(".big", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".gib", StringComparison.OrdinalIgnoreCase))
-                             && !Path.GetFileName(f).Equals("!!!Z_ChinesePatch.big", StringComparison.OrdinalIgnoreCase))
+                             && !IsChinesePatch(f))
                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
                     .ToList();
 
@@ -549,7 +564,7 @@ namespace GeneralQoLModLauncher
         private static LoadedModTextSource LoadFromArchives(IEnumerable<string> sortedArchives, string outputDir, string sourceLabel)
         {
             var allEntries = new List<BigArchiveEntry>();
-            foreach (var arch in sortedArchives)
+            foreach (var arch in sortedArchives.OrderBy(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(a => a, StringComparer.OrdinalIgnoreCase))
             {
                 try
                 {
@@ -568,8 +583,8 @@ namespace GeneralQoLModLauncher
                 {
                     SourceDescription = Path.GetFileName(strEntry.ArchivePath) + " -> " + strEntry.InternalPath,
                     Format = "STR",
-                    InternalArchivePath = "Data\\generals.str",
-                    TargetPatchBigPath = Path.Combine(outputDir, "!!!Z_ChinesePatch.big"),
+                    InternalArchivePath = strEntry.InternalPath.Replace('/', '\\'),
+                    TargetPatchBigPath = GetPatchPath(outputDir, sortedArchives.Any(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase))),
                     Entries = ParseStr(bytes)
                 };
             }
@@ -594,7 +609,7 @@ namespace GeneralQoLModLauncher
                     Format = "CSF",
                     InternalArchivePath = csfEntry.InternalPath.Replace('/', '\\'),
                     CsfLanguageId = lang,
-                    TargetPatchBigPath = Path.Combine(outputDir, "!!!Z_ChinesePatch.big"),
+                    TargetPatchBigPath = GetPatchPath(outputDir, sortedArchives.Any(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase))),
                     Entries = parsedEntries
                 };
             }
