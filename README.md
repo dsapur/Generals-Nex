@@ -15,7 +15,7 @@
 1. **Dozer-Free Global Build Dispatch**: Place structures without manually selecting a Dozer/Worker — automatically dispatches the nearest idle builder.
 2. **Multi-Building Selection & Smart Box-Select**: Box-select or double-click multiple buildings of the same type; mixed unit+building box selections prioritize combat units; `W` selects matching units/structures across the map (including Mod `BuildVariations` / `ObjectReskin` variants).
 3. **Combat-Only Select All (`Q`)**: Pressing `Q` (`MSG_META_SELECT_ALL`) excludes non-combat units — unarmed units (`!KINDOF_CAN_ATTACK`), Black Lotus, hackers, spies, engineers, saboteurs, technicians, medics, and workers — while keeping armed combat units and combat heroes selected.
-4. **True Vehicle Reverse-Move (`R` + Click)**: Press `R` to enter reverse-move targeting mode (Right-Click / `Esc` / `R` to cancel), then **Left-Click** the destination. Ground vehicles keep their **chassis facing locked** (front armor stays pointed at the enemy, turrets continue tracking & firing) and reverse straight toward the clicked point at `70%` speed while keeping formation offsets. In mixed infantry+vehicle selections, infantry move normally to the clicked point together. Automatically respects existing `&R` command button hotkeys and cancels reverse immediately on any forward command.
+4. **True Vehicle Reverse-Move (`R` + Click)**: Press `R` to enter reverse-move targeting mode (Right-Click / `Esc` / `R` to cancel), then **Left-Click** the destination. Ground vehicles **steer their rear toward the clicked point and reverse strictly along their own chassis axis** (no sideways drifting; turrets continue tracking & firing) at `70%` speed while keeping formation offsets. In mixed infantry+vehicle selections, infantry move normally to the clicked point together. Automatically respects existing `&R` command button hotkeys and cancels reverse immediately on any forward command.
 5. **Unit-Following Rally Points**: Right-click a friendly unit with a production building selected to make newly produced units follow it dynamically.
 6. **Attack-Move (`A`) Restored**: Press `A` to enter attack-move targeting (engages any target along the path unless overridden by an active command button hotkey).
 7. **Smart Transport, Garrison & Auto-Capture (`E`)**:
@@ -58,7 +58,7 @@
 1. **无选中智能建造**：不选推土机/工人也能直接摆放建筑，自动指派空闲或最近的建造单位前往施工。
 2. **多建筑合并与全图同类选择**：支持框选/双击同类型建筑统一操作；混合框选优先单位、仅建筑时全选建筑；`W` 键全图选中同类（兼容 Mod 随机造型变体）。
 3. **`Q` 键全图选择战斗单位（排除非战斗单位）**：按 `Q` 时自动排除无攻击能力单位（`!KINDOF_CAN_ATTACK`）、黑莲花、黑客、间谍、工程师、破坏者、技师、医疗兵、工人等非战斗单位，保留有武装的战斗单位与战斗英雄。
-4. **`R` 键载具真倒车（选点后退）**：按 `R` 进入倒车选点模式（右键 / `Esc` / 再按 `R` 取消），**左键点击目标位置**即可让选中地面载具**锁定车体朝向不掉头**（前装甲始终朝敌，炮塔照常追踪开火），保持编队相对偏移以 `70%` 速度倒退至目标点；混合框选步兵时，步兵正常移动到该目标点。自动避让已有 `&R` 局部按钮热键，下达其他朝前指令立即取消倒车。
+4. **`R` 键载具真倒车（选点转向后退）**：按 `R` 进入倒车选点模式（右键 / `Esc` / 再按 `R` 取消），**左键点击目标位置**即可让选中地面载具**先把车尾转向目标方向，再严格沿车身轴线以 `70%` 速度倒退**（无横向漂移，炮塔照常追踪开火），保持编队相对偏移；混合框选步兵时，步兵正常移动到该目标点。自动避让已有 `&R` 局部按钮热键，下达其他朝前指令立即取消倒车。
 5. **建筑集结点跟随单位**：出兵建筑右键友军单位设集结点后，新产单位会自动跟随目标移动。
 6. **`A` 键攻击移动恢复**：未与其他快捷键冲突时，选中机动单位按 `A` 进入攻击移动模式。
 7. **`E` 键智能装车 / 驻扎 / 自动占领**：
@@ -113,7 +113,10 @@ Place `submod_rules.json` inside your `Mods\` directory (optional; takes priorit
 
 ## Changelog / 更新日志
 
-### v1.0.7 — Latest
+### v1.0.8 — Latest
+- **Physics Fix**: Fixed **`R` reverse-move drifting sideways** — vehicles now smoothly steer their rear toward the clicked destination using native `rotateTowardsPosition`, modulate speed by alignment angle, and reverse strictly along their own chassis axis (`-dir`).
+
+### v1.0.7 (`72a53e0`)
 - **Hotkeys / Physics**: Upgraded **`R` reverse-move** to **click-to-reverse targeting mode** — press `R` then Left-Click any destination (Right-Click / `Esc` / `R` cancels). Vehicles lock chassis facing and reverse directly toward the clicked point at `70%` speed while preserving squad formation offsets; mixed infantry move normally to the clicked point.
 
 ### v1.0.6 (`282ca48`)
@@ -152,7 +155,7 @@ Place `submod_rules.json` inside your `Mods\` directory (optional; takes priorit
 
 1. Ensure you have an original copy of *Command & Conquer: Generals – Zero Hour* (Steam / EA App / Retail 1.04) installed.
    确保电脑已安装原版《命令与征服：将军 - 绝命时刻》（不包含原版或 Mod 游戏资源，需自行安装原版及想玩的 Mod 到 `Mods\` 目录）。
-2. Download the latest archive from **[Releases (v1.0.7)](https://github.com/dsapur/Generals-Nex/releases/tag/v1.0.7)** (`GeneralsNex-v1.0.7-Win32.zip`).
+2. Download the latest archive from **[Releases (v1.0.8)](https://github.com/dsapur/Generals-Nex/releases/tag/v1.0.8)** (`GeneralsNex-v1.0.8-Win32.zip`).
 3. Extract `generalszh.exe` and `GeneralQoLModLauncher.exe` into your *Zero Hour* installation folder (alongside the original `generals.exe` / `.big` files).
    将压缩包内的 `generalszh.exe` 和 `GeneralQoLModLauncher.exe` 解压覆盖到《绝命时刻》游戏根目录。
 4. Run `GeneralQoLModLauncher.exe` to play **Vanilla + QoL** or select any Mod in `Mods\` (such as *Zero Hour Enhanced* or *ROTR*).

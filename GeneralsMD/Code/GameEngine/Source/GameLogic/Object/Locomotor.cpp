@@ -1283,9 +1283,52 @@ void markObjectReverseMove( ObjectID id, const Coord3D &goalPos, UnsignedInt dur
 	s_reverseMoves[id] = st;
 }
 
-static Bool tryApplyReverseMove( Object *obj, PhysicsBehavior *physics, const Coord3D &pathGoalPos, Real maxSpeed, Real desiredSpeed, Real maxAcceleration, Real braking )
+static Bool tryApplyReverseMove( Object *obj, PhysicsBehavior *physics, const Coord3D &pathGoalPos, Real maxSpeed, Real desiredSpeed, Real maxAcceleration, Real braking, PhysicsTurningType rotating, Real relAngle, Real distGoal )
 {
-	if( !obj || !physics || s_reverseMoves.empty() )
+	if( !obj || !physics )
+		return FALSE;
+
+	const Coord3D *dir = obj->getUnitDirectionVector2D();
+	if( !dir )
+		return FALSE;
+
+	physics->setTurning( rotating );
+
+	const Real quarterPi = PI / 4.0f;
+	Real angleCoeff = (Real)WWMath::Fabs( relAngle ) / quarterPi;
+	if( angleCoeff > 1.0f )
+		angleCoeff = 1.0f;
+
+	Real revSpeed = ( desiredSpeed > maxSpeed ? maxSpeed : desiredSpeed ) * 0.70f * ( 1.0f - angleCoeff );
+	if( revSpeed < 0.0f ) revSpeed = 0.0f;
+	if( distGoal < 45.0f )
+		revSpeed *= ( distGoal / 45.0f );
+
+	// Apply motive force strictly along the vehicle's own forward/reverse axis (-dir).
+	const Real desiredForwardSpeed = -revSpeed;
+	const Real actualForwardSpeed = physics->getForwardSpeed2D();
+	const Real speedDelta = desiredForwardSpeed - actualForwardSpeed;
+	if( WWMath::Fabs( speedDelta ) > 0.001f )
+	{
+		const Real mass = physics->getMass();
+		const Real rate = ( speedDelta < 0.0f ) ? -maxAcceleration : braking;
+		Real accelForce = mass * rate;
+		const Real maxForceNeeded = mass * speedDelta;
+		if( WWMath::Fabs( accelForce ) > WWMath::Fabs( maxForceNeeded ) )
+			accelForce = maxForceNeeded;
+
+		Coord3D force;
+		force.x = accelForce * dir->x;
+		force.y = accelForce * dir->y;
+		force.z = 0.0f;
+		physics->applyMotiveForce( &force );
+	}
+	return TRUE;
+}
+
+static Bool getActiveReverseOppositePos( Object *obj, const Coord3D &pathGoalPos, Coord3D &outOppositePos, Real &outDistGoal )
+{
+	if( !obj || s_reverseMoves.empty() )
 		return FALSE;
 
 	auto it = s_reverseMoves.find( obj->getID() );
@@ -1303,14 +1346,13 @@ static Bool tryApplyReverseMove( Object *obj, PhysicsBehavior *physics, const Co
 
 	const Real dxGoal = it->second.goalPos.x - pos->x;
 	const Real dyGoal = it->second.goalPos.y - pos->y;
-	const Real distGoal = sqrtf( dxGoal * dxGoal + dyGoal * dyGoal );
-	if( distGoal < 20.0f )
+	outDistGoal = sqrtf( dxGoal * dxGoal + dyGoal * dyGoal );
+	if( outDistGoal < 20.0f )
 	{
 		s_reverseMoves.erase( it );
 		return FALSE;
 	}
 
-	// If a new forward command was issued (different goal far from our reverse goal and in front of the chassis), cancel reverse immediately.
 	const Real dxDiff = pathGoalPos.x - it->second.goalPos.x;
 	const Real dyDiff = pathGoalPos.y - it->second.goalPos.y;
 	if( ( dxDiff * dxDiff + dyDiff * dyDiff ) > ( 120.0f * 120.0f ) )
@@ -1325,35 +1367,9 @@ static Bool tryApplyReverseMove( Object *obj, PhysicsBehavior *physics, const Co
 		}
 	}
 
-	// Lock chassis facing so front armor stays pointed toward the threat.
-	physics->setTurning( TURN_NONE );
-
-	Real revSpeed = ( desiredSpeed > maxSpeed ? maxSpeed : desiredSpeed ) * 0.70f;
-	if( revSpeed < 0.0f ) revSpeed = 0.0f;
-	if( distGoal < 45.0f )
-		revSpeed *= ( distGoal / 45.0f );
-
-	// Drive directly toward the clicked reverse destination while keeping chassis facing locked.
-	const Real gDirX = dxGoal / distGoal;
-	const Real gDirY = dyGoal / distGoal;
-	const Coord3D *vel = physics->getVelocity();
-	const Real actualSpeedAlongGoal = vel ? ( vel->x * gDirX + vel->y * gDirY ) : 0.0f;
-	const Real speedDelta = revSpeed - actualSpeedAlongGoal;
-	if( WWMath::Fabs( speedDelta ) > 0.001f )
-	{
-		const Real mass = physics->getMass();
-		const Real rate = ( speedDelta > 0.0f ) ? maxAcceleration : -braking;
-		Real accelForce = mass * rate;
-		const Real maxForceNeeded = mass * speedDelta;
-		if( WWMath::Fabs( accelForce ) > WWMath::Fabs( maxForceNeeded ) )
-			accelForce = maxForceNeeded;
-
-		Coord3D force;
-		force.x = accelForce * gDirX;
-		force.y = accelForce * gDirY;
-		force.z = 0.0f;
-		physics->applyMotiveForce( &force );
-	}
+	outOppositePos.x = pos->x - dxGoal;
+	outOppositePos.y = pos->y - dyGoal;
+	outOppositePos.z = pos->z;
 	return TRUE;
 }
 
@@ -1369,8 +1385,15 @@ void Locomotor::moveTowardsPositionTreads(Object* obj, PhysicsBehavior *physics,
 
 	Real maxAcceleration = getMaxAcceleration(bdt);
 
-	if( tryApplyReverseMove( obj, physics, goalPos, maxSpeed, desiredSpeed, maxAcceleration, getBraking() ) )
-		return;
+	Coord3D revOppositePos;
+	Real revDistGoal = 0.0f;
+	if( getActiveReverseOppositePos( obj, goalPos, revOppositePos, revDistGoal ) )
+	{
+		Real revRelAngle = 0.0f;
+		PhysicsTurningType revRot = rotateTowardsPosition( obj, revOppositePos, &revRelAngle );
+		if( tryApplyReverseMove( obj, physics, goalPos, maxSpeed, desiredSpeed, maxAcceleration, getBraking(), revRot, revRelAngle, revDistGoal ) )
+			return;
+	}
 
 	// Locomotion for treaded vehicles, ie tanks.
 
@@ -1479,8 +1502,15 @@ void Locomotor::moveTowardsPositionWheels(Object* obj, PhysicsBehavior *physics,
 {
 	BodyDamageType bdt = obj->getBodyModule()->getDamageState();
 	Real maxSpeed = getMaxSpeedForCondition(bdt);
-	if( tryApplyReverseMove( obj, physics, goalPos, maxSpeed, desiredSpeed, getMaxAcceleration(bdt), getBraking() ) )
-		return;
+	Coord3D revOppositePos;
+	Real revDistGoal = 0.0f;
+	if( getActiveReverseOppositePos( obj, goalPos, revOppositePos, revDistGoal ) )
+	{
+		Real revRelAngle = 0.0f;
+		PhysicsTurningType revRot = rotateTowardsPosition( obj, revOppositePos, &revRelAngle );
+		if( tryApplyReverseMove( obj, physics, goalPos, maxSpeed, desiredSpeed, getMaxAcceleration(bdt), getBraking(), revRot, revRelAngle, revDistGoal ) )
+			return;
+	}
 	Real maxTurnRate = getMaxTurnRate(bdt);
 	Real maxAcceleration = getMaxAcceleration(bdt);
 
