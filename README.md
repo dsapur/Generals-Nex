@@ -9,63 +9,134 @@
 
 ## English Overview
 
-### Key Features (13 Enhancements)
+### Key Features (17 Enhancements)
 
 **Controls & Micro QoL**
 1. **Dozer-Free Global Build Dispatch**: Place structures without manually selecting a Dozer/Worker — automatically dispatches the nearest idle builder.
 2. **Multi-Building Selection & Smart Box-Select**: Box-select or double-click multiple buildings of the same type; mixed unit+building box selections prioritize combat units; `W` selects matching units/structures across the map (including Mod `BuildVariations` / `ObjectReskin` variants).
-3. **Unit-Following Rally Points**: Right-click a friendly unit with a production building selected to make newly produced units follow it dynamically.
-4. **Attack-Move (`A`) Restored**: Press `A` to enter attack-move targeting (engages any target along the path unless overridden by an active command button hotkey).
-5. **Smart Transport & Garrison Hotkey (`E`)**: Press `E` with infantry/vehicles selected to distribute passengers across selected transports (or nearby friendly transports / garrisonable buildings within `650` units) by remaining slot capacity. Ignores Mod weapon-swap containers (`RiderChangeContain` on infantry) and avoids `&E` clashes unless no boarding applies.
-6. **Production Queue Badges & Shift-Left Cancel**: Displays queue counts directly on production buttons (`Shift + Left-Click` on build buttons queues 5); in the right-side build queue (`+N` overflow after 9 slots), `Left-Click` cancels 1 item and `Shift + Left-Click` cancels all queued items of that same type across selected structures.
-7. **Center Selected-Unit Composition Strip**: Displays stacked unit-type icons with counts above the control bar (remains visible even when the bottom HUD is collapsed); merges Mod skin/variation clones into 1 icon.
+3. **Combat-Only Select All (`Q`)**: Pressing `Q` (`MSG_META_SELECT_ALL`) excludes non-combat units — unarmed units (`!KINDOF_CAN_ATTACK`), Black Lotus, hackers, spies, engineers, saboteurs, technicians, medics, and workers — while keeping armed combat units and combat heroes selected.
+4. **Unit-Following Rally Points**: Right-click a friendly unit with a production building selected to make newly produced units follow it dynamically.
+5. **Attack-Move (`A`) Restored**: Press `A` to enter attack-move targeting (engages any target along the path unless overridden by an active command button hotkey).
+6. **Smart Transport, Garrison & Auto-Capture (`E`)**:
+   - With capture-capable units selected near oil derricks, tech buildings, or capturable enemy structures (within `650` units, verified by `ActionManager::canCaptureBuilding`), pressing `E` automatically dispatches capture commands — prioritizing tech buildings and spreading multiple units across distinct targets.
+   - Otherwise, distributes infantry/vehicles across selected or nearby friendly transports and garrisonable buildings (`650` units) by remaining slot capacity. Ignores Mod weapon-swap containers (`RiderChangeContain` on infantry) and avoids `&E` clashes unless no action applies.
+7. **Production Queue Badges & Shift-Left Cancel**: Displays queue counts directly on production buttons (`Shift + Left-Click` on build buttons queues 5); in the right-side build queue (`+N` overflow after 9 slots), `Left-Click` cancels 1 item and `Shift + Left-Click` cancels all queued items of that same type across selected structures.
+8. **Center Selected-Unit Composition Strip**: Displays stacked unit-type icons with counts above the control bar (remains visible even when the bottom HUD is collapsed); merges Mod skin/variation clones into 1 icon.
    - `Left-Click`: Keep 1 unit of this type
    - `Shift + Left-Click`: Keep all units of this type in the current selection
    - `Right-Click`: Remove 1 unit of this type
    - `Shift + Right-Click`: Remove all units of this type
 
 **Base Support & Camera**
-8. **Passive Structure Self-Repair**: Player structures slowly regenerate `1% HP/sec` continuously without requiring a Dozer.
-9. **Defense Range Circles**: Shows weapon range decals while placing or selecting defensive structures.
-10. **Borderless Window & Custom Zoom Height**: Supports `-borderless` / `Options.ini` `Borderless = yes` and adjustable `MaxCameraHeight`.
+9. **Passive Structure Self-Repair**: Player structures slowly regenerate `1% HP/sec` continuously without requiring a Dozer.
+10. **War Factory Auto-Repair Aura**: Operational War Factories (`KINDOF_FS_WARFACTORY`) automatically repair nearby friendly ground vehicles (radius `260`, `max(25, 4% max HP)/sec`, excluding aircraft/structures). No INI edits required.
+11. **Barracks Auto-Heal Aura**: Operational Barracks (`KINDOF_FS_BARRACKS`) automatically heal nearby friendly infantry (radius `260`, `max(15, 5% max HP)/sec`). No INI edits required.
+12. **Defense Range Circles**: Shows weapon range decals while placing or selecting defensive structures.
+13. **Borderless Window & Custom Zoom Height**: Supports `-borderless` / `Options.ini` `Borderless = yes` and adjustable `MaxCameraHeight`.
 
 **Engine & Tooling**
-11. **4GB `LARGEADDRESSAWARE` Patch**: `generalszh.exe` is linked with `/LARGEADDRESSAWARE` to prevent out-of-memory crashes in heavy HD Mods.
-12. **Multi-Mod Loading & UTF-8 `.str` Support**: Supports stacking multiple `-mod` `.big`/`.gib` archives, prioritizing Mod `Data\Scripts\*` overrides, and decoding UTF-8 text in `Data\generals.str`.
-13. **`GeneralQoLModLauncher.exe` (Mod Launcher + Hybrid Translator)**:
-    - Scans `Mods\`, `GenLauncherMods\`, Documents `Mods\`, or drag-and-drop `.big`/`.gib`/Mod folders.
-    - Built-in **Online Mod & Text Translator**: reads `.big`/`.gib`/`.csf`/`.str`/`.txt`, protects `&X` hotkeys & `%s`/`%d`/`\n` placeholders, supports key-free public APIs (Edge / Google / MyMemory) + custom LLM APIs (DeepSeek / OpenAI / Gemini / Ollama) with **resumable AI re-refinement**, and exports a non-destructive `!!!Z_ChinesePatch.big` override archive.
+14. **4GB `LARGEADDRESSAWARE` Patch**: `generalszh.exe` is linked with `/LARGEADDRESSAWARE` to prevent out-of-memory crashes in heavy HD Mods.
+15. **Multi-Mod Loading & UTF-8 `.str` Support**: Supports stacking multiple `-mod` `.big`/`.gib` archives, prioritizing Mod `Data\Scripts\*` overrides, and decoding UTF-8 text in `Data\generals.str`.
+16. **Rule-Driven Submod Merging & Standalone Export (`GeneralQoLModLauncher.exe`)**:
+    - Built-in rules for `ROTR + hanpatch`, `ROTR + Pacific Alliance (EPA)`, and `ROTR + rotr atp` (smart UTF-8 / Windows-1252 Chinese text baseline merge).
+    - Extensible via `Mods\submod_rules.json` (no recompile needed) supporting `replace`, `promoteGib`, and `atpTextMerge` modes.
+    - **Merge to Standalone Mod (`合成为独立 Mod`)**: Export any matched base+submod pair into its own standalone folder under `Mods\` (NTFS hard-link or full-copy mode).
+    - **Clear Merge Cache (`清理缓存`)**: Shows logical size and safely deletes `Mods\.GeneralQoLCache` without affecting source Mods.
+17. **Hybrid Online Mod Translator (`GeneralQoLModLauncher.exe`)**:
+    - Reads `.big`/`.gib`/`.csf`/`.str`/`.txt` (including loose CSF v0/v1, active registry language paths, and loose `Data\generals.str` with atomic `.orig.bak` backup & one-click restore).
+    - Matches `.gib`/`.big` priority automatically and generates `maxLeadingBangs + 1` leading `!` prefixes (up to 60) so generated patches always outrank high-priority Mod archives (e.g. `ROTR + ATP` 40×`!`).
+    - ID-matched LLM batch parsing, atomic cache writes, close-to-save protection, export blocking during translation, mixed-language detection, and resumable AI re-refinement.
 
 ---
 
 ## 中文简介
 
-### 核心特性（共 13 项增强）
+### 核心特性（共 17 项增强）
 
 **操作与微操 QoL**
 1. **无选中智能建造**：不选推土机/工人也能直接摆放建筑，自动指派空闲或最近的建造单位前往施工。
 2. **多建筑合并与全图同类选择**：支持框选/双击同类型建筑统一操作；混合框选优先单位、仅建筑时全选建筑；`W` 键全图选中同类（兼容 Mod 随机造型变体）。
-3. **建筑集结点跟随单位**：出兵建筑右键友军单位设集结点后，新产单位会自动跟随目标移动。
-4. **`A` 键攻击移动恢复**：未与其他快捷键冲突时，选中机动单位按 `A` 进入攻击移动模式。
-5. **`E` 键智能装车 / 驻扎**：选中步兵+载具或附近有空位载具/建筑时，按 `E` 按剩余载量智能分批装载（完美兼容 Mod 中步兵自带 `RiderChangeContain` 的情况，且智能规避 `&E` 冲突）。
-6. **生产队列角标与批量排产/取消**：建造按钮实时显示排队数量（`Shift + 左键`一次排 5 个）；右侧生产列支持超 9 格显示 `+N`，**左键**取消当前 1 项，**`Shift + 左键`** 取消当前点击同一种类的全部排队项（跨多选同类建筑生效）。
-7. **中间编队图标条（自动堆叠）**：界面中下方展示选中兵种图标与数量（收起底栏依然可见），同一兵种的 Mod 换皮变体自动合并为 1 个图标：
+3. **`Q` 键全图选择战斗单位（排除非战斗单位）**：按 `Q` 时自动排除无攻击能力单位（`!KINDOF_CAN_ATTACK`）、黑莲花、黑客、间谍、工程师、破坏者、技师、医疗兵、工人等非战斗单位，保留有武装的战斗单位与战斗英雄。
+4. **建筑集结点跟随单位**：出兵建筑右键友军单位设集结点后，新产单位会自动跟随目标移动。
+5. **`A` 键攻击移动恢复**：未与其他快捷键冲突时，选中机动单位按 `A` 进入攻击移动模式。
+6. **`E` 键智能装车 / 驻扎 / 自动占领**：
+   - 选中带有占领能力且冷却就绪的单位时，按 `E` 自动扫描半径 `650` 内的可占领建筑（优先油井/科技建筑，多单位自动分散目标）；
+   - 附近无占领目标时，仍按剩余载量智能分批装载到载具或可驻扎建筑（兼容 Mod `RiderChangeContain`，智能规避 `&E` 冲突）。
+7. **生产队列角标与批量排产/取消**：建造按钮实时显示排队数量（`Shift + 左键`一次排 5 个）；右侧生产列支持超 9 格显示 `+N`，**左键**取消当前 1 项，**`Shift + 左键`** 取消当前点击同一种类的全部排队项（跨多选同类建筑生效）。
+8. **中间编队图标条（自动堆叠）**：界面中下方展示选中兵种图标与数量（收起底栏依然可见），同一兵种的 Mod 换皮变体自动合并为 1 个图标：
    - `左键`：仅保留 1 个该单位
    - `Shift + 左键`：仅保留当前队列中的全部该类单位
    - `右键`：从编队移除 1 个该单位
    - `Shift + 右键`：彻底移除整类单位图标
 
 **辅助与视距**
-8. **建筑随时被动回血**：己方建筑不需推土机，持续缓慢恢复 `1%/秒` 生命值。
-9. **防御塔攻击范围圈**：建造预览与选中防御建筑时自动显示射程圆环。
-10. **无边框窗口与自由视距**：支持 `-borderless` 无边框窗口及 `MaxCameraHeight` 自由拉高滚轮视距。
+9. **建筑随时被动回血**：己方建筑不需推土机，持续缓慢恢复 `1%/秒` 生命值。
+10. **车间自动修理载具**：可用状态的战车工厂（`KINDOF_FS_WARFACTORY`）每秒自动修理半径 `260` 内的友方地面载具（`max(25, 4% 最大生命值)/秒`，不含飞机/建筑），无需修改任何 INI。
+11. **兵营自动治疗步兵**：可用状态的兵营（`KINDOF_FS_BARRACKS`）每秒自动治疗半径 `260` 内的友方步兵（`max(15, 5% 最大生命值)/秒`），无需修改任何 INI。
+12. **防御塔攻击范围圈**：建造预览与选中防御建筑时自动显示射程圆环。
+13. **无边框窗口与自由视距**：支持 `-borderless` 无边框窗口及 `MaxCameraHeight` 自由拉高滚轮视距。
 
 **底层与配套工具**
-11. **4GB 大内存补丁（`LARGEADDRESSAWARE`）**：缓解大型高清 Mod 的内存溢出闪退问题。
-12. **多 Mod 叠加与 UTF-8 支持**：支持多 `-mod` 包叠加、优先覆盖 Mod 内 `Data\Scripts\*` 防 AI 卡住，以及 `Data\generals.str` UTF-8 中文解析。
-13. **通用 Mod 启动器 + 联网汉化工作台（`GeneralQoLModLauncher.exe`）**：
-    - 支持扫码/拖入 `.big`/`.gib`/Mod 目录与视距配置；
-    - 内置联网汉化工作台：支持免 Key 公共翻译与 DeepSeek / OpenAI / Gemini 大模型混合翻译、**AI 精修重翻**与断点续翻缓存，导出不破坏原 Mod 文件的最高优先级补丁 `!!!Z_ChinesePatch.big`。
+14. **4GB 大内存补丁（`LARGEADDRESSAWARE`）**：缓解大型高清 Mod 的内存溢出闪退问题。
+15. **多 Mod 叠加与 UTF-8 支持**：支持多 `-mod` 包叠加、优先覆盖 Mod 内 `Data\Scripts\*` 防 AI 卡住，以及 `Data\generals.str` UTF-8 中文解析。
+16. **规则驱动子 Mod 合并与独立导出（`GeneralQoLModLauncher.exe`）**：
+    - 内置 `ROTR + hanpatch`、`ROTR + Pacific Alliance (EPA)`、`ROTR + rotr atp`（智能 UTF-8 / Windows-1252 中文基准合并）规则；
+    - 支持在 `Mods\submod_rules.json` 自定义规则（免重编译），支持 `replace`、`promoteGib`、`atpTextMerge` 三种模式；
+    - **合成为独立 Mod**：将原 Mod + 子 Mod 导出为 `Mods\` 下的独立文件夹（可选 NTFS 硬链接或完整复制）；
+    - **清理缓存**：一键查看并清理 `Mods\.GeneralQoLCache`（不影响源 Mod）。
+17. **通用联网汉化工作台（`GeneralQoLModLauncher.exe`）**：
+    - 支持 `.big`/`.gib`/`.csf`/`.str`/`.txt`（含旧版 CSF v0/v1、注册表语言路径适配，以及松散 `Data\generals.str` 自动备份 `.orig.bak` 与一键还原）；
+    - 自动匹配 `.gib`/`.big` 优先级，并按目录内最大前导 `!` 数量自动生成 **`maxBangs + 1` 个 `!`** 的补丁（最高 60），彻底避免被高优先级存档（如 `ROTR + ATP` 的 40 个 `!`）覆盖；
+    - LLM 批量译文按 `id` 严格匹配防错位、原子写缓存、翻译中禁导出/删补丁、关闭窗口等待保存、中英混合长句识别与断点续翻。
+
+---
+
+## Custom Submod Rules / 自定义子 Mod 规则示例
+
+Place `submod_rules.json` inside your `Mods\` directory (optional; takes priority over built-in rules):
+```json
+[
+  {
+    "Name": "Shockwave + MySubmod",
+    "BaseFolder": "Shockwave",
+    "SubmodFolder": "SW_Submod",
+    "Mode": "promoteGib",
+    "PromotePrefix": "SW-",
+    "RemoveBaseFiles": ["old_conflict.gib"]
+  }
+]
+```
+
+---
+
+## Changelog / 更新日志
+
+### v1.0.5 (`5767030`)
+- **Engine QoL**: War Factory auto-repair aura (ground vehicles, radius `260`, `max(25, 4% max HP)/s`).
+- **Engine QoL**: Barracks auto-heal aura (infantry, radius `260`, `max(15, 5% max HP)/s`).
+- **Hotkeys**: `E` now auto-captures nearby oil derricks / tech buildings / capturable structures (`650` radius) with capture-capable units before falling back to boarding.
+- **Hotkeys**: `Q` (`MSG_META_SELECT_ALL`) now excludes unarmed units and non-combat specialists (Black Lotus, hackers, spies, engineers, saboteurs, technicians, medics, workers).
+
+### v1.0.4 (`1d44e9a`)
+- **Translator**: Automatically name generated Chinese patches with `maxLeadingBangs + 1` leading `!` (min `3`, max `60`) so patches always outrank high-bang archives (e.g. `ROTR + ATP` 40×`!`).
+- **Translator**: Recognize, load existing translations from, and delete all `!+Z_ChinesePatch.(big|gib)` variants.
+
+### v1.0.3 (`4c20ab9`)
+- **Launcher**: Added **「合成为独立 Mod」** button to export matched base+submod combinations as standalone folders under `Mods\` (NTFS hard-link or full-copy mode).
+- **Launcher**: Fixed bottom panel layout so **「清理缓存」** displays properly alongside **「合成为独立 Mod」**.
+
+### v1.0.2 (`089843c`, `714c773`)
+- **Launcher**: Refactored `RotrHanpatchMerge.cs` into a unified rule-driven merge builder with optional `Mods\submod_rules.json` configuration and Clear Cache helper/UI.
+- **Translator**: Added atomic `.orig.bak` backup and one-click restore for loose `Data\generals.str` mods (reloading reads original English backup).
+
+### v1.0.1 (`4236220`, `6e13c86`, `bb7080b`, `b0be276`, `7348cbf`, `49e378d`)
+- **Mod Compat**: `.gib`/`.big` Chinese patch priority fix, loose CSF v0/v1 parsing, active registry language path targeting.
+- **Submods**: Hard-linked merge caches for `ROTR + hanpatch`, `ROTR + Pacific Alliance (EPA)`, and `ROTR + rotr atp` automatic Chinese text merging with smart UTF-8 / Windows-1252 decoding.
+- **Translator**: ID-matched LLM batch parsing, atomic cache writes with failure warnings, close-to-save handling, export blocking during translation, and improved mixed-language detection.
+- **Tests**: Added unit test suite (`Tools\GeneralQoLModLauncher\tests\test.bat`).
+
+### v1.0.0 (`fbf0343` ~ `4f322a3`)
+- Initial release with Zero Hour QoL enhancements, 4GB LAA patch, left-click-only production queue cancellation, unit-following rally points, and hybrid Mod/Translator launcher.
 
 ---
 
@@ -94,6 +165,7 @@ cmake --build build/win32 --config Release --target z_generals
 Requires Windows .NET Framework 4.x (`csc.exe`, built into Windows 10/11):
 ```bat
 Tools\GeneralQoLModLauncher\build.bat
+Tools\GeneralQoLModLauncher\tests\test.bat
 ```
 
 ---
