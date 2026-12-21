@@ -165,6 +165,20 @@ internal static class LauncherTests
             Check(GameTextCodec.LoadFromModPath(looseStrMod).Entries[0].Text == "Play", "Loose STR reload reads original backup");
             Check(GameTextCodec.RestoreLooseStrPatch(strSource.DirectOutputPath, strSource.BackupOriginalPath), "Loose STR restore succeeds");
             Check(!File.Exists(strSource.BackupOriginalPath) && File.ReadAllText(looseStrPath, Encoding.UTF8).Contains("\"Play\""), "Loose STR restored to original");
+            // Ensure patch filename always gets more leading '!' than any source archive (e.g. ROTR-ATP 40x '!').
+            string highBangMod = Path.Combine(root, "HighBangMod");
+            Directory.CreateDirectory(highBangMod);
+            string fortyBangs = new string('!', 40) + "ROTR-ATP-Chinese.gib";
+            BigArchiveTool.WriteSingleFileBig(Path.Combine(highBangMod, fortyBangs), "Data\\Generals.str",
+                Encoding.UTF8.GetBytes("KEY:New\n\"English\"\nEND\n"));
+            var highBangSource = GameTextCodec.LoadFromModPath(highBangMod);
+            string patchFileName = Path.GetFileName(highBangSource.TargetPatchBigPath);
+            Check(patchFileName == new string('!', 41) + "Z_ChinesePatch.gib", "Patch must outrank 40-bang archive: " + patchFileName);
+            Check(GameTextCodec.IsChinesePatch(highBangSource.TargetPatchBigPath), "High-bang patch recognized as Chinese patch");
+            BigArchiveTool.WriteSingleFileBig(highBangSource.TargetPatchBigPath, highBangSource.InternalArchivePath,
+                Encoding.UTF8.GetBytes("KEY:New\n\"中文\"\nEND\n"));
+            Check(GameTextCodec.LoadFromModPath(highBangMod).Entries[0].Text == "English", "High-bang patch excluded from source scan");
+            Check(GameTextCodec.FindExistingChinesePatches(highBangMod).Length == 1, "FindExistingChinesePatches locates high-bang patch");
         }
         finally { Directory.Delete(root, true); }
         Console.WriteLine("Launcher tests passed.");

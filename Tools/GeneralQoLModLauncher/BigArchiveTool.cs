@@ -441,8 +441,30 @@ namespace GeneralQoLModLauncher
         public static bool IsChinesePatch(string path)
         {
             string name = Path.GetFileName(path);
-            return name.Equals("!!!Z_ChinesePatch.big", StringComparison.OrdinalIgnoreCase) ||
-                   name.Equals("!!!Z_ChinesePatch.gib", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(name)) return false;
+            int bangs = CountLeadingBangs(name);
+            if (bangs < 1) return false;
+            string rest = name.Substring(bangs);
+            return rest.Equals("Z_ChinesePatch.big", StringComparison.OrdinalIgnoreCase) ||
+                   rest.Equals("Z_ChinesePatch.gib", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static int CountLeadingBangs(string fileName)
+        {
+            int count = 0;
+            while (count < fileName.Length && fileName[count] == '!') count++;
+            return count;
+        }
+
+        public static string[] FindExistingChinesePatches(string directory)
+        {
+            if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
+                return new string[0];
+            return Directory.GetFiles(directory, "*Z_ChinesePatch.*", SearchOption.TopDirectoryOnly)
+                .Where(IsChinesePatch)
+                .OrderByDescending(f => Path.GetFileName(f).EndsWith(".gib", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                .ThenByDescending(f => CountLeadingBangs(Path.GetFileName(f)))
+                .ToArray();
         }
 
         internal static string CsfPathForLanguage(string language)
@@ -466,12 +488,30 @@ namespace GeneralQoLModLauncher
             return CsfPathForLanguage(null);
         }
 
-        private static string GetPatchPath(string directory, bool useGib)
+        private static string GetPatchPath(string directory, IEnumerable<string> sourceArchives)
         {
-            // Directory mods load .gib after .big, so a .big patch cannot
-            // override a string table supplied by a .gib archive.
-            string gibPath = Path.Combine(directory, "!!!Z_ChinesePatch.gib");
-            return useGib || File.Exists(gibPath) ? gibPath : Path.Combine(directory, "!!!Z_ChinesePatch.big");
+            // Directory mods load .gib after .big, and within the same extension
+            // earlier alphabetical prefixes (more leading '!') win. Ensure the
+            // generated patch has strictly more leading '!' than any source archive.
+            var list = sourceArchives != null ? sourceArchives.Where(a => !IsChinesePatch(a)).ToList() : new List<string>();
+            bool hasGib = list.Any(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase));
+            bool hasExistingGib = FindExistingChinesePatches(directory)
+                .Any(p => p.EndsWith(".gib", StringComparison.OrdinalIgnoreCase));
+            bool useGib = hasGib || hasExistingGib;
+
+            int maxBangs = 0;
+            foreach (string arch in list)
+            {
+                bool sameExt = useGib
+                    ? arch.EndsWith(".gib", StringComparison.OrdinalIgnoreCase)
+                    : arch.EndsWith(".big", StringComparison.OrdinalIgnoreCase);
+                if (!sameExt) continue;
+                int bangs = CountLeadingBangs(Path.GetFileName(arch));
+                if (bangs > maxBangs) maxBangs = bangs;
+            }
+            int requiredBangs = Math.Min(60, Math.Max(3, maxBangs + 1));
+            string ext = useGib ? ".gib" : ".big";
+            return Path.Combine(directory, new string('!', requiredBangs) + "Z_ChinesePatch" + ext);
         }
 
         public static void ApplyLooseStrPatch(string looseStrPath, string backupPath, byte[] payload)
@@ -629,7 +669,7 @@ namespace GeneralQoLModLauncher
                             Format = "CSF",
                             InternalArchivePath = ActiveCsfPath(),
                             CsfLanguageId = lang,
-                            TargetPatchBigPath = GetPatchPath(modPath, archives.Any(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase))),
+                            TargetPatchBigPath = GetPatchPath(modPath, archives),
                             Entries = parsedEntries
                         };
                     }
@@ -665,7 +705,7 @@ namespace GeneralQoLModLauncher
                     SourceDescription = Path.GetFileName(strEntry.ArchivePath) + " -> " + strEntry.InternalPath,
                     Format = "STR",
                     InternalArchivePath = strEntry.InternalPath.Replace('/', '\\'),
-                    TargetPatchBigPath = GetPatchPath(outputDir, sortedArchives.Any(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase))),
+                    TargetPatchBigPath = GetPatchPath(outputDir, sortedArchives),
                     Entries = ParseStr(bytes)
                 };
             }
@@ -690,7 +730,7 @@ namespace GeneralQoLModLauncher
                     Format = "CSF",
                     InternalArchivePath = csfEntry.InternalPath.Replace('/', '\\'),
                     CsfLanguageId = lang,
-                    TargetPatchBigPath = GetPatchPath(outputDir, sortedArchives.Any(a => a.EndsWith(".gib", StringComparison.OrdinalIgnoreCase))),
+                    TargetPatchBigPath = GetPatchPath(outputDir, sortedArchives),
                     Entries = parsedEntries
                 };
             }
