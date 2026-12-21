@@ -59,6 +59,8 @@
 #include "GameClient/ControlBar.h"
 #include "GameClient/InGameUI.h"
 #include "GameClient/Drawable.h"
+#include "GameClient/Mouse.h"
+#include "GameClient/View.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/TerrainLogic.h"
@@ -492,7 +494,33 @@ static Bool tryExecuteSmartBoardHotkey()
 
 extern void markObjectReverseMove( ObjectID id, const Coord3D &goalPos, UnsignedInt durationFrames );
 
-static Bool tryExecuteReverseMoveHotkey()
+static Bool s_awaitingReverseTarget = FALSE;
+static Bool s_swallowReverseLeftUp = FALSE;
+static Bool s_swallowReverseRightUp = FALSE;
+
+static Bool hasSelectedReverseVehicle()
+{
+	if( !TheInGameUI || TheInGameUI->getSelectCount() <= 0 || !TheInGameUI->areSelectedObjectsControllable() )
+		return FALSE;
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	if( !selected ) return FALSE;
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		Drawable *draw = *it;
+		Object *obj = draw ? draw->getObject() : nullptr;
+		if( !obj || !obj->isLocallyControlled() || obj->isEffectivelyDead() || obj->isContained() )
+			continue;
+		if( obj->isKindOf( KINDOF_VEHICLE ) && !obj->isKindOf( KINDOF_AIRCRAFT ) &&
+			!obj->isKindOf( KINDOF_STRUCTURE ) && !obj->isKindOf( KINDOF_IMMOBILE ) &&
+			!obj->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+static Bool tryExecuteReverseMoveToPoint( const Coord3D &targetPos )
 {
 	if( !TheInGameUI || !TheMessageStream )
 		return FALSE;
@@ -501,12 +529,10 @@ static Bool tryExecuteReverseMoveHotkey()
 	if( !selected || selected->empty() )
 		return FALSE;
 
-	const Real reverseDist = 140.0f;
 	std::vector<Object *> vehicles;
 	std::vector<Object *> infantry;
 	std::vector<ObjectID> savedSelectionIDs;
-	Real avgDirX = 0.0f;
-	Real avgDirY = 0.0f;
+	Coord3D vehCentroid = { 0.0f, 0.0f, 0.0f };
 
 	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
 	{
@@ -520,11 +546,15 @@ static Bool tryExecuteReverseMoveHotkey()
 			continue;
 
 		savedSelectionIDs.push_back( obj->getID() );
-		const Coord3D *dir = obj->getUnitDirectionVector2D();
 		if( obj->isKindOf( KINDOF_VEHICLE ) )
 		{
 			vehicles.push_back( obj );
-			if( dir ) { avgDirX += dir->x; avgDirY += dir->y; }
+			if( const Coord3D *p = obj->getPosition() )
+			{
+				vehCentroid.x += p->x;
+				vehCentroid.y += p->y;
+				vehCentroid.z += p->z;
+			}
 		}
 		else if( obj->isKindOf( KINDOF_INFANTRY ) )
 		{
@@ -535,9 +565,12 @@ static Bool tryExecuteReverseMoveHotkey()
 	if( vehicles.empty() )
 		return FALSE;
 
-	const Real avgLen = sqrtf( avgDirX * avgDirX + avgDirY * avgDirY );
-	if( avgLen > 0.01f ) { avgDirX /= avgLen; avgDirY /= avgLen; }
-	else { avgDirX = 1.0f; avgDirY = 0.0f; }
+	vehCentroid.x /= (Real)vehicles.size();
+	vehCentroid.y /= (Real)vehicles.size();
+	vehCentroid.z /= (Real)vehicles.size();
+
+	const Real deltaX = targetPos.x - vehCentroid.x;
+	const Real deltaY = targetPos.y - vehCentroid.y;
 
 	Region3D mapExtent;
 	Bool hasExtent = FALSE;
@@ -564,15 +597,14 @@ static Bool tryExecuteReverseMoveHotkey()
 	{
 		Object *v = vehicles[i];
 		const Coord3D *pos = v->getPosition();
-		const Coord3D *dir = v->getUnitDirectionVector2D();
-		if( !pos || !dir ) continue;
+		if( !pos ) continue;
 
 		Coord3D goal = *pos;
-		goal.x -= dir->x * reverseDist;
-		goal.y -= dir->y * reverseDist;
+		goal.x += deltaX;
+		goal.y += deltaY;
 		clampToMap( goal );
 
-		markObjectReverseMove( v->getID(), goal, LOGICFRAMES_PER_SECOND * 5 );
+		markObjectReverseMove( v->getID(), goal, LOGICFRAMES_PER_SECOND * 15 );
 
 		GameMessage *selOne = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
 		selOne->appendBooleanArgument( TRUE );
@@ -582,31 +614,19 @@ static Bool tryExecuteReverseMoveHotkey()
 		moveMsg->appendLocationArgument( goal );
 	}
 
-	// Mixed selection: infantry retreat normally along the squad's average rear vector.
+	// Mixed selection: infantry move normally to the clicked location with the squad.
 	if( !infantry.empty() )
 	{
-		Coord3D infCentroid = { 0.0f, 0.0f, 0.0f };
+		Coord3D infGoal = targetPos;
+		clampToMap( infGoal );
+
 		GameMessage *selInf = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
 		selInf->appendBooleanArgument( TRUE );
 		for( size_t i = 0; i < infantry.size(); ++i )
-		{
 			selInf->appendObjectIDArgument( infantry[i]->getID() );
-			if( const Coord3D *p = infantry[i]->getPosition() )
-			{
-				infCentroid.x += p->x;
-				infCentroid.y += p->y;
-				infCentroid.z += p->z;
-			}
-		}
-		infCentroid.x /= (Real)infantry.size();
-		infCentroid.y /= (Real)infantry.size();
-		infCentroid.z /= (Real)infantry.size();
-		infCentroid.x -= avgDirX * reverseDist;
-		infCentroid.y -= avgDirY * reverseDist;
-		clampToMap( infCentroid );
 
 		GameMessage *moveInf = TheMessageStream->appendMessage( GameMessage::MSG_DO_MOVETO );
-		moveInf->appendLocationArgument( infCentroid );
+		moveInf->appendLocationArgument( infGoal );
 	}
 
 	GameMessage *restoreSel = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
@@ -650,6 +670,47 @@ GameMessageDisposition HotKeyTranslator::translateGameMessage(const GameMessage 
 	GameMessageDisposition disp = KEEP_MESSAGE;
 	GameMessage::Type t = msg->getType();
 
+	if( s_swallowReverseLeftUp && t == GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_UP )
+	{
+		s_swallowReverseLeftUp = FALSE;
+		return DESTROY_MESSAGE;
+	}
+	if( s_swallowReverseRightUp && t == GameMessage::MSG_RAW_MOUSE_RIGHT_BUTTON_UP )
+	{
+		s_swallowReverseRightUp = FALSE;
+		return DESTROY_MESSAGE;
+	}
+	if( s_awaitingReverseTarget )
+	{
+		if( t == GameMessage::MSG_RAW_MOUSE_LEFT_BUTTON_DOWN && TheTacticalView )
+		{
+			ICoord2D mousePos = msg->getArgument( 0 )->pixel;
+			Coord3D worldPos;
+			TheTacticalView->screenToTerrain( &mousePos, &worldPos );
+			s_awaitingReverseTarget = FALSE;
+			s_swallowReverseLeftUp = TRUE;
+			if( TheMouse )
+				TheMouse->setCursor( Mouse::ARROW );
+			tryExecuteReverseMoveToPoint( worldPos );
+			return DESTROY_MESSAGE;
+		}
+		if( t == GameMessage::MSG_RAW_MOUSE_RIGHT_BUTTON_DOWN )
+		{
+			s_awaitingReverseTarget = FALSE;
+			s_swallowReverseRightUp = TRUE;
+			if( TheMouse )
+				TheMouse->setCursor( Mouse::ARROW );
+			return DESTROY_MESSAGE;
+		}
+		if( t == GameMessage::MSG_RAW_KEY_UP && (KeyDefType)msg->getArgument( 0 )->integer == KEY_ESC )
+		{
+			s_awaitingReverseTarget = FALSE;
+			if( TheMouse )
+				TheMouse->setCursor( Mouse::ARROW );
+			return DESTROY_MESSAGE;
+		}
+	}
+
 	if ( t == GameMessage::MSG_RAW_KEY_UP)
 	{
 		const KeyDefType key = (KeyDefType)msg->getArgument(0)->integer;
@@ -675,11 +736,16 @@ GameMessageDisposition HotKeyTranslator::translateGameMessage(const GameMessage 
 			disp = DESTROY_MESSAGE;
 		}
 		else if( aKey.compareNoCase("r") == 0 &&
-				 TheInGameUI &&
-				 TheInGameUI->getSelectCount() > 0 &&
-				 TheInGameUI->areSelectedObjectsControllable() &&
-				 tryExecuteReverseMoveHotkey() )
+				 hasSelectedReverseVehicle() )
 		{
+			s_awaitingReverseTarget = !s_awaitingReverseTarget;
+			if( TheMouse )
+				TheMouse->setCursor( s_awaitingReverseTarget ? Mouse::MOVETO : Mouse::ARROW );
+			if( s_awaitingReverseTarget && TheInGameUI )
+				TheInGameUI->message( UnicodeString( L"\u5012\u8f66\u6a21\u5f0f\uff1a\u5de6\u952e\u70b9\u51fb\u540e\u9000\u76ee\u6807\u4f4d\u7f6e\uff08\u53f3\u952e/Esc \u53d6\u6d88\uff09" ) );
+			AudioEventRTS buttonClick("GUIClick");
+			if( TheAudio )
+				TheAudio->addAudioEvent( &buttonClick );
 			disp = DESTROY_MESSAGE;
 		}
 		else if( aKey.compareNoCase("a") == 0 &&

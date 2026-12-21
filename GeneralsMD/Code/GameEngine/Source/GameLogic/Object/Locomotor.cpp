@@ -1310,14 +1310,15 @@ static Bool tryApplyReverseMove( Object *obj, PhysicsBehavior *physics, const Co
 		return FALSE;
 	}
 
-	// If a new forward command was issued (goal is in front of the chassis), cancel reverse immediately.
-	const Real dxPath = pathGoalPos.x - pos->x;
-	const Real dyPath = pathGoalPos.y - pos->y;
-	const Real pathLen = sqrtf( dxPath * dxPath + dyPath * dyPath );
-	if( pathLen > 1.0f )
+	// If a new forward command was issued (different goal far from our reverse goal and in front of the chassis), cancel reverse immediately.
+	const Real dxDiff = pathGoalPos.x - it->second.goalPos.x;
+	const Real dyDiff = pathGoalPos.y - it->second.goalPos.y;
+	if( ( dxDiff * dxDiff + dyDiff * dyDiff ) > ( 120.0f * 120.0f ) )
 	{
-		const Real dotFront = ( dxPath * dir->x + dyPath * dir->y ) / pathLen;
-		if( dotFront > 0.35f )
+		const Real dxPath = pathGoalPos.x - pos->x;
+		const Real dyPath = pathGoalPos.y - pos->y;
+		const Real pathLen = sqrtf( dxPath * dxPath + dyPath * dyPath );
+		if( pathLen > 1.0f && ( ( dxPath * dir->x + dyPath * dir->y ) / pathLen ) > 0.35f )
 		{
 			s_reverseMoves.erase( it );
 			return FALSE;
@@ -1332,21 +1333,24 @@ static Bool tryApplyReverseMove( Object *obj, PhysicsBehavior *physics, const Co
 	if( distGoal < 45.0f )
 		revSpeed *= ( distGoal / 45.0f );
 
-	const Real desiredForwardSpeed = -revSpeed;
-	const Real actualForwardSpeed = physics->getForwardSpeed2D();
-	const Real speedDelta = desiredForwardSpeed - actualForwardSpeed;
+	// Drive directly toward the clicked reverse destination while keeping chassis facing locked.
+	const Real gDirX = dxGoal / distGoal;
+	const Real gDirY = dyGoal / distGoal;
+	const Coord3D *vel = physics->getVelocity();
+	const Real actualSpeedAlongGoal = vel ? ( vel->x * gDirX + vel->y * gDirY ) : 0.0f;
+	const Real speedDelta = revSpeed - actualSpeedAlongGoal;
 	if( WWMath::Fabs( speedDelta ) > 0.001f )
 	{
 		const Real mass = physics->getMass();
-		const Real rate = ( speedDelta < 0.0f ) ? -maxAcceleration : braking;
+		const Real rate = ( speedDelta > 0.0f ) ? maxAcceleration : -braking;
 		Real accelForce = mass * rate;
 		const Real maxForceNeeded = mass * speedDelta;
 		if( WWMath::Fabs( accelForce ) > WWMath::Fabs( maxForceNeeded ) )
 			accelForce = maxForceNeeded;
 
 		Coord3D force;
-		force.x = accelForce * dir->x;
-		force.y = accelForce * dir->y;
+		force.x = accelForce * gDirX;
+		force.y = accelForce * gDirY;
 		force.z = 0.0f;
 		physics->applyMotiveForce( &force );
 	}
