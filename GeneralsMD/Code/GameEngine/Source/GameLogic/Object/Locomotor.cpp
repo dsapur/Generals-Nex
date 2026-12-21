@@ -1260,6 +1260,100 @@ void Locomotor::locoUpdate_moveTowardsPosition(Object* obj, const Coord3D& goalP
 }
 
 //-------------------------------------------------------------------------------------------------
+#include <unordered_map>
+
+namespace
+{
+struct ReverseMoveState
+{
+	Coord3D goalPos;
+	UnsignedInt expireFrame;
+};
+
+static std::unordered_map<ObjectID, ReverseMoveState> s_reverseMoves;
+}
+
+void markObjectReverseMove( ObjectID id, const Coord3D &goalPos, UnsignedInt durationFrames )
+{
+	if( !TheGameLogic || id == INVALID_ID )
+		return;
+	ReverseMoveState st;
+	st.goalPos = goalPos;
+	st.expireFrame = TheGameLogic->getFrame() + durationFrames;
+	s_reverseMoves[id] = st;
+}
+
+static Bool tryApplyReverseMove( Object *obj, PhysicsBehavior *physics, const Coord3D &pathGoalPos, Real maxSpeed, Real desiredSpeed, Real maxAcceleration, Real braking )
+{
+	if( !obj || !physics || s_reverseMoves.empty() )
+		return FALSE;
+
+	auto it = s_reverseMoves.find( obj->getID() );
+	if( it == s_reverseMoves.end() )
+		return FALSE;
+
+	const UnsignedInt now = TheGameLogic ? TheGameLogic->getFrame() : 0;
+	const Coord3D *pos = obj->getPosition();
+	const Coord3D *dir = obj->getUnitDirectionVector2D();
+	if( !pos || !dir || obj->isEffectivelyDead() || obj->isContained() || now > it->second.expireFrame )
+	{
+		s_reverseMoves.erase( it );
+		return FALSE;
+	}
+
+	const Real dxGoal = it->second.goalPos.x - pos->x;
+	const Real dyGoal = it->second.goalPos.y - pos->y;
+	const Real distGoal = sqrtf( dxGoal * dxGoal + dyGoal * dyGoal );
+	if( distGoal < 20.0f )
+	{
+		s_reverseMoves.erase( it );
+		return FALSE;
+	}
+
+	// If a new forward command was issued (goal is in front of the chassis), cancel reverse immediately.
+	const Real dxPath = pathGoalPos.x - pos->x;
+	const Real dyPath = pathGoalPos.y - pos->y;
+	const Real pathLen = sqrtf( dxPath * dxPath + dyPath * dyPath );
+	if( pathLen > 1.0f )
+	{
+		const Real dotFront = ( dxPath * dir->x + dyPath * dir->y ) / pathLen;
+		if( dotFront > 0.35f )
+		{
+			s_reverseMoves.erase( it );
+			return FALSE;
+		}
+	}
+
+	// Lock chassis facing so front armor stays pointed toward the threat.
+	physics->setTurning( TURN_NONE );
+
+	Real revSpeed = ( desiredSpeed > maxSpeed ? maxSpeed : desiredSpeed ) * 0.70f;
+	if( revSpeed < 0.0f ) revSpeed = 0.0f;
+	if( distGoal < 45.0f )
+		revSpeed *= ( distGoal / 45.0f );
+
+	const Real desiredForwardSpeed = -revSpeed;
+	const Real actualForwardSpeed = physics->getForwardSpeed2D();
+	const Real speedDelta = desiredForwardSpeed - actualForwardSpeed;
+	if( WWMath::Fabs( speedDelta ) > 0.001f )
+	{
+		const Real mass = physics->getMass();
+		const Real rate = ( speedDelta < 0.0f ) ? -maxAcceleration : braking;
+		Real accelForce = mass * rate;
+		const Real maxForceNeeded = mass * speedDelta;
+		if( WWMath::Fabs( accelForce ) > WWMath::Fabs( maxForceNeeded ) )
+			accelForce = maxForceNeeded;
+
+		Coord3D force;
+		force.x = accelForce * dir->x;
+		force.y = accelForce * dir->y;
+		force.z = 0.0f;
+		physics->applyMotiveForce( &force );
+	}
+	return TRUE;
+}
+
+//-------------------------------------------------------------------------------------------------
 void Locomotor::moveTowardsPositionTreads(Object* obj, PhysicsBehavior *physics, const Coord3D& goalPos, Real onPathDistToGoal, Real desiredSpeed)
 {
 
@@ -1270,6 +1364,9 @@ void Locomotor::moveTowardsPositionTreads(Object* obj, PhysicsBehavior *physics,
 		desiredSpeed = maxSpeed;
 
 	Real maxAcceleration = getMaxAcceleration(bdt);
+
+	if( tryApplyReverseMove( obj, physics, goalPos, maxSpeed, desiredSpeed, maxAcceleration, getBraking() ) )
+		return;
 
 	// Locomotion for treaded vehicles, ie tanks.
 
@@ -1378,6 +1475,8 @@ void Locomotor::moveTowardsPositionWheels(Object* obj, PhysicsBehavior *physics,
 {
 	BodyDamageType bdt = obj->getBodyModule()->getDamageState();
 	Real maxSpeed = getMaxSpeedForCondition(bdt);
+	if( tryApplyReverseMove( obj, physics, goalPos, maxSpeed, desiredSpeed, getMaxAcceleration(bdt), getBraking() ) )
+		return;
 	Real maxTurnRate = getMaxTurnRate(bdt);
 	Real maxAcceleration = getMaxAcceleration(bdt);
 

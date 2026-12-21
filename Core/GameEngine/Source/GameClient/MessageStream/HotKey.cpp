@@ -61,6 +61,7 @@
 #include "GameClient/Drawable.h"
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
+#include "GameLogic/TerrainLogic.h"
 #include "GameLogic/Module/ContainModule.h"
 #include "GameLogic/Module/SpecialPowerModule.h"
 #include "Common/ActionManager.h"
@@ -489,6 +490,137 @@ static Bool tryExecuteSmartBoardHotkey()
 }
 }
 
+extern void markObjectReverseMove( ObjectID id, const Coord3D &goalPos, UnsignedInt durationFrames );
+
+static Bool tryExecuteReverseMoveHotkey()
+{
+	if( !TheInGameUI || !TheMessageStream )
+		return FALSE;
+
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	if( !selected || selected->empty() )
+		return FALSE;
+
+	const Real reverseDist = 140.0f;
+	std::vector<Object *> vehicles;
+	std::vector<Object *> infantry;
+	std::vector<ObjectID> savedSelectionIDs;
+	Real avgDirX = 0.0f;
+	Real avgDirY = 0.0f;
+
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		Drawable *draw = *it;
+		Object *obj = draw ? draw->getObject() : nullptr;
+		if( !obj || !obj->isLocallyControlled() || obj->isEffectivelyDead() || obj->isContained() )
+			continue;
+		if( obj->isKindOf( KINDOF_STRUCTURE ) || obj->isKindOf( KINDOF_IMMOBILE ) || obj->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+			continue;
+		if( obj->isKindOf( KINDOF_AIRCRAFT ) )
+			continue;
+
+		savedSelectionIDs.push_back( obj->getID() );
+		const Coord3D *dir = obj->getUnitDirectionVector2D();
+		if( obj->isKindOf( KINDOF_VEHICLE ) )
+		{
+			vehicles.push_back( obj );
+			if( dir ) { avgDirX += dir->x; avgDirY += dir->y; }
+		}
+		else if( obj->isKindOf( KINDOF_INFANTRY ) )
+		{
+			infantry.push_back( obj );
+		}
+	}
+
+	if( vehicles.empty() )
+		return FALSE;
+
+	const Real avgLen = sqrtf( avgDirX * avgDirX + avgDirY * avgDirY );
+	if( avgLen > 0.01f ) { avgDirX /= avgLen; avgDirY /= avgLen; }
+	else { avgDirX = 1.0f; avgDirY = 0.0f; }
+
+	Region3D mapExtent;
+	Bool hasExtent = FALSE;
+	if( TheTerrainLogic )
+	{
+		TheTerrainLogic->getExtent( &mapExtent );
+		hasExtent = TRUE;
+	}
+
+	auto clampToMap = [&]( Coord3D &p )
+	{
+		if( hasExtent )
+		{
+			if( p.x < mapExtent.lo.x + 20.0f ) p.x = mapExtent.lo.x + 20.0f;
+			if( p.x > mapExtent.hi.x - 20.0f ) p.x = mapExtent.hi.x - 20.0f;
+			if( p.y < mapExtent.lo.y + 20.0f ) p.y = mapExtent.lo.y + 20.0f;
+			if( p.y > mapExtent.hi.y - 20.0f ) p.y = mapExtent.hi.y - 20.0f;
+		}
+		if( TheTerrainLogic )
+			p.z = TheTerrainLogic->getGroundHeight( p.x, p.y );
+	};
+
+	for( size_t i = 0; i < vehicles.size(); ++i )
+	{
+		Object *v = vehicles[i];
+		const Coord3D *pos = v->getPosition();
+		const Coord3D *dir = v->getUnitDirectionVector2D();
+		if( !pos || !dir ) continue;
+
+		Coord3D goal = *pos;
+		goal.x -= dir->x * reverseDist;
+		goal.y -= dir->y * reverseDist;
+		clampToMap( goal );
+
+		markObjectReverseMove( v->getID(), goal, LOGICFRAMES_PER_SECOND * 5 );
+
+		GameMessage *selOne = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+		selOne->appendBooleanArgument( TRUE );
+		selOne->appendObjectIDArgument( v->getID() );
+
+		GameMessage *moveMsg = TheMessageStream->appendMessage( GameMessage::MSG_DO_MOVETO );
+		moveMsg->appendLocationArgument( goal );
+	}
+
+	// Mixed selection: infantry retreat normally along the squad's average rear vector.
+	if( !infantry.empty() )
+	{
+		Coord3D infCentroid = { 0.0f, 0.0f, 0.0f };
+		GameMessage *selInf = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+		selInf->appendBooleanArgument( TRUE );
+		for( size_t i = 0; i < infantry.size(); ++i )
+		{
+			selInf->appendObjectIDArgument( infantry[i]->getID() );
+			if( const Coord3D *p = infantry[i]->getPosition() )
+			{
+				infCentroid.x += p->x;
+				infCentroid.y += p->y;
+				infCentroid.z += p->z;
+			}
+		}
+		infCentroid.x /= (Real)infantry.size();
+		infCentroid.y /= (Real)infantry.size();
+		infCentroid.z /= (Real)infantry.size();
+		infCentroid.x -= avgDirX * reverseDist;
+		infCentroid.y -= avgDirY * reverseDist;
+		clampToMap( infCentroid );
+
+		GameMessage *moveInf = TheMessageStream->appendMessage( GameMessage::MSG_DO_MOVETO );
+		moveInf->appendLocationArgument( infCentroid );
+	}
+
+	GameMessage *restoreSel = TheMessageStream->appendMessage( GameMessage::MSG_CREATE_SELECTED_GROUP_NO_SOUND );
+	restoreSel->appendBooleanArgument( TRUE );
+	for( size_t s = 0; s < savedSelectionIDs.size(); ++s )
+		restoreSel->appendObjectIDArgument( savedSelectionIDs[s] );
+
+	AudioEventRTS buttonClick( "GUIClick" );
+	if( TheAudio )
+		TheAudio->addAudioEvent( &buttonClick );
+
+	return TRUE;
+}
+
 Bool canExecuteSmartBoardHotkey()
 {
 	if( !TheInGameUI || TheInGameUI->getSelectCount() <= 0 || !TheInGameUI->areSelectedObjectsControllable() )
@@ -539,6 +671,14 @@ GameMessageDisposition HotKeyTranslator::translateGameMessage(const GameMessage 
 			disp = DESTROY_MESSAGE;
 		}
 		else if(TheHotKeyManager && TheHotKeyManager->executeHotKey(aKey))
+		{
+			disp = DESTROY_MESSAGE;
+		}
+		else if( aKey.compareNoCase("r") == 0 &&
+				 TheInGameUI &&
+				 TheInGameUI->getSelectCount() > 0 &&
+				 TheInGameUI->areSelectedObjectsControllable() &&
+				 tryExecuteReverseMoveHotkey() )
 		{
 			disp = DESTROY_MESSAGE;
 		}
