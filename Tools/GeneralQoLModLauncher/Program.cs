@@ -243,9 +243,12 @@ namespace GeneralQoLModLauncher
             var btnPlayVanilla = MakeButton("直接玩原版 + QoL", 288, 52, 145, 34);
             btnPlayVanilla.Click += (s, e) => LaunchGame(new List<ModEntry>());
 
-            var btnTranslate = MakeButton("一键联网汉化", 443, 52, 145, 34);
+            var btnTranslate = MakeButton("一键联网汉化", 443, 52, 134, 34);
             btnTranslate.BackColor = Color.FromArgb(46, 134, 92);
             btnTranslate.Click += (s, e) => OpenTranslatorTool();
+
+            var btnClearCache = MakeButton("清理缓存", 585, 52, 74, 34);
+            btnClearCache.Click += (s, e) => ClearMergeCache();
 
             _btnLaunch = new Button
             {
@@ -503,6 +506,30 @@ namespace GeneralQoLModLauncher
             var selected = _listView.SelectedItems.Count > 0 ? _listView.SelectedItems[0].Tag as ModEntry : null;
             _btnRemoveCustom.Enabled = selected != null && selected.IsCustomAdded;
             UpdateStatusBar();
+        }
+
+        private void ClearMergeCache()
+        {
+            try
+            {
+                long bytes = RotrHanpatchMerge.GetCacheSizeBytes(_modsDir);
+                if (bytes == 0 && !RotrHanpatchMerge.ClearCache(_modsDir))
+                {
+                    MessageBox.Show(this, "当前没有可清理的合并缓存（.GeneralQoLCache）。", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                double mb = bytes / (1024.0 * 1024.0);
+                var confirm = MessageBox.Show(this,
+                    string.Format("将清理合并缓存（.GeneralQoLCache，逻辑大小约 {0:F1} MB；不会影响源 MOD 文件）。\n确定继续吗？", mb),
+                    "清理合并缓存", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                if (confirm != DialogResult.Yes) return;
+                RotrHanpatchMerge.ClearCache(_modsDir);
+                _lblStatus.Text = "已清理合并缓存（.GeneralQoLCache）。";
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "清理缓存失败：\n" + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void OpenTranslatorTool()

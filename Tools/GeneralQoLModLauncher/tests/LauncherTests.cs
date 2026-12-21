@@ -89,6 +89,25 @@ internal static class LauncherTests
             Check(RotrHanpatchMerge.Prepare(mods, new List<ModEntry> {
                 new ModEntry { Path = rotr }, new ModEntry { Path = atp }
             })[0].Path == atpMerged, "ATP cache reused");
+            string sw = Path.Combine(mods, "Shockwave");
+            string swSub = Path.Combine(mods, "SW_Submod");
+            Directory.CreateDirectory(sw);
+            Directory.CreateDirectory(swSub);
+            File.WriteAllText(Path.Combine(sw, "old_conflict.gib"), "conflict");
+            File.WriteAllText(Path.Combine(sw, "keep.gib"), "keep");
+            File.WriteAllText(Path.Combine(swSub, "patch.big"), "submod");
+            File.WriteAllText(Path.Combine(mods, RotrHanpatchMerge.RulesFileName),
+                "[{\"Name\":\"SW + Sub\",\"BaseFolder\":\"Shockwave\",\"SubmodFolder\":\"SW_Submod\",\"Mode\":\"promoteGib\",\"PromotePrefix\":\"SW-\",\"RemoveBaseFiles\":[\"old_conflict.gib\"]}]");
+            var customMerged = RotrHanpatchMerge.Prepare(mods, new List<ModEntry> {
+                new ModEntry { Path = sw }, new ModEntry { Path = swSub }
+            })[0].Path;
+            Check(!File.Exists(Path.Combine(customMerged, "old_conflict.gib")), "Custom rule removes conflicting base file");
+            Check(File.Exists(Path.Combine(sw, "old_conflict.gib")), "Custom rule preserves source base file");
+            Check(File.Exists(Path.Combine(customMerged, "keep.gib")), "Custom rule keeps non-conflicting base file");
+            Check(Directory.GetFiles(customMerged, "*SW-patch.big.gib").Length == 1, "Custom rule promotes archive to .gib");
+            Check(RotrHanpatchMerge.GetCacheSizeBytes(mods) > 0, "Cache size reported");
+            Check(RotrHanpatchMerge.ClearCache(mods), "ClearCache removes cache directory");
+            Check(RotrHanpatchMerge.GetCacheSizeBytes(mods) == 0, "Cache empty after ClearCache");
             string looseMod = Path.Combine(root, "LooseMod");
             Directory.CreateDirectory(Path.Combine(looseMod, "Data", "English"));
             var entries = new List<ModStringEntry> { new ModStringEntry { Label = "GUI:Test", Text = "Hello" } };
