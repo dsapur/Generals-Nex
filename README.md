@@ -12,6 +12,7 @@
 ### Key Features (18 Enhancements)
 
 **Controls & Micro QoL**
+
 1. **Dozer-Free Global Build Dispatch**: Place structures without manually selecting a Dozer/Worker — automatically dispatches the nearest idle builder.
 2. **Multi-Building Selection & Smart Box-Select**: Box-select or double-click multiple buildings of the same type; mixed unit+building box selections prioritize combat units; `W` selects matching units/structures across the map (including Mod `BuildVariations` / `ObjectReskin` variants).
 3. **Combat-Only Select All (`Q`)**: Pressing `Q` (`MSG_META_SELECT_ALL`) excludes non-combat units — unarmed units (`!KINDOF_CAN_ATTACK`), Black Lotus, hackers, spies, engineers, saboteurs, technicians, medics, and workers — while keeping armed combat units and combat heroes selected.
@@ -29,6 +30,7 @@
    - `Shift + Right-Click`: Remove all units of this type
 
 **Base Support & Camera**
+
 10. **Passive Structure Self-Repair**: Player structures slowly regenerate `1% HP/sec` continuously without requiring a Dozer.
 11. **War Factory Auto-Repair Aura**: Operational War Factories (`KINDOF_FS_WARFACTORY`) automatically repair nearby friendly ground vehicles (radius `260`, `max(25, 4% max HP)/sec`, excluding aircraft/structures). No INI edits required.
 12. **Barracks Auto-Heal Aura**: Operational Barracks (`KINDOF_FS_BARRACKS`) automatically heal nearby friendly infantry (radius `260`, `max(15, 5% max HP)/sec`). No INI edits required.
@@ -36,6 +38,7 @@
 14. **Borderless Window & Custom Zoom Height**: Supports `-borderless` / `Options.ini` `Borderless = yes` and adjustable `MaxCameraHeight`.
 
 **Engine & Tooling**
+
 15. **4GB `LARGEADDRESSAWARE` Patch**: `generalszh.exe` is linked with `/LARGEADDRESSAWARE` to prevent out-of-memory crashes in heavy HD Mods.
 16. **Multi-Mod Loading & UTF-8 `.str` Support**: Supports stacking multiple `-mod` `.big`/`.gib` archives, prioritizing Mod `Data\Scripts\*` overrides, and decoding UTF-8 text in `Data\generals.str`.
 17. **Rule-Driven Submod Merging & Standalone Export (`GeneralQoLModLauncher.exe`)**:
@@ -55,6 +58,7 @@
 ### 核心特性（共 18 项增强）
 
 **操作与微操 QoL**
+
 1. **无选中智能建造**：不选推土机/工人也能直接摆放建筑，自动指派空闲或最近的建造单位前往施工。
 2. **多建筑合并与全图同类选择**：支持框选/双击同类型建筑统一操作；混合框选优先单位、仅建筑时全选建筑；`W` 键全图选中同类（兼容 Mod 随机造型变体）。
 3. **`Q` 键全图选择战斗单位（排除非战斗单位）**：按 `Q` 时自动排除无攻击能力单位（`!KINDOF_CAN_ATTACK`）、黑莲花、黑客、间谍、工程师、破坏者、技师、医疗兵、工人等非战斗单位，保留有武装的战斗单位与战斗英雄。
@@ -72,6 +76,7 @@
    - `Shift + 右键`：彻底移除整类单位图标
 
 **辅助与视距**
+
 10. **建筑随时被动回血**：己方建筑不需推土机，持续缓慢恢复 `1%/秒` 生命值。
 11. **车间自动修理载具**：可用状态的战车工厂（`KINDOF_FS_WARFACTORY`）每秒自动修理半径 `260` 内的友方地面载具（`max(25, 4% 最大生命值)/秒`，不含飞机/建筑），无需修改任何 INI。
 12. **兵营自动治疗步兵**：可用状态的兵营（`KINDOF_FS_BARRACKS`）每秒自动治疗半径 `260` 内的友方步兵（`max(15, 5% 最大生命值)/秒`），无需修改任何 INI。
@@ -79,6 +84,7 @@
 14. **无边框窗口与自由视距**：支持 `-borderless` 无边框窗口及 `MaxCameraHeight` 自由拉高滚轮视距。
 
 **底层与配套工具**
+
 15. **4GB 大内存补丁（`LARGEADDRESSAWARE`）**：缓解大型高清 Mod 的内存溢出闪退问题。
 16. **多 Mod 叠加与 UTF-8 支持**：支持多 `-mod` 包叠加、优先覆盖 Mod 内 `Data\Scripts\*` 防 AI 卡住，以及 `Data\generals.str` UTF-8 中文解析。
 17. **规则驱动子 Mod 合并与独立导出（`GeneralQoLModLauncher.exe`）**：
