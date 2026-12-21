@@ -666,7 +666,7 @@ namespace GeneralQoLModLauncher
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "准备 ROTR + Hanpatch 失败：\n" + ex.Message, "合并失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "准备合并 MOD 失败：\n" + ex.Message, "合并失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             finally { UseWaitCursor = false; }

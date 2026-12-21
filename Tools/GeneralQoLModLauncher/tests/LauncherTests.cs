@@ -69,6 +69,26 @@ internal static class LauncherTests
             string epaArchive = Directory.GetFiles(epaMerged, "*EPA-epa.big.gib").Single();
             Check(File.ReadAllText(epaArchive) == "epa", "EPA archive present");
             Check(File.Exists(Path.Combine(rotr, "base.gib")), "EPA leaves base unchanged");
+            string atp = Path.Combine(mods, "rotr atp");
+            Directory.CreateDirectory(atp);
+            BigArchiveTool.WriteSingleFileBig(Path.Combine(rotr, "!!Rotr_0_Chinese.gib"), @"Data\Generals.str",
+                new UTF8Encoding(false).GetBytes("KEY:Same\r\n\"中文\"\r\nEND\r\nKEY:Changed\r\n\"旧中文\"\r\nEND\r\n"));
+            BigArchiveTool.WriteSingleFileBig(Path.Combine(rotr, "!Rotr_English.gib"), @"Data\Generals.str",
+                new UTF8Encoding(false).GetBytes("KEY:Same\r\n\"Hello\"\r\nEND\r\nKEY:Changed\r\n\"Old\"\r\nEND\r\n"));
+            byte[] atpStr = Encoding.GetEncoding(1252).GetBytes("KEY:Same\r\n\"Hello\"\r\nEND\r\nKEY:Changed\r\n\"Caf\u00e9\"\r\nEND\r\n");
+            BigArchiveTool.WriteSingleFileBig(Path.Combine(atp, "!!!!!!!!!!!!ATP_PR_Data_Test.big"), @"Data\Generals.str", atpStr);
+            var atpMerged = RotrHanpatchMerge.Prepare(mods, new List<ModEntry> {
+                new ModEntry { Path = rotr }, new ModEntry { Path = atp }
+            })[0].Path;
+            string atpOverlay = Directory.GetFiles(atpMerged, "*ROTR-ATP-Chinese.gib").Single();
+            var atpEntry = BigArchiveTool.ReadEntries(atpOverlay).Single();
+            string atpResult = Encoding.UTF8.GetString(BigArchiveTool.ReadEntryBytes(atpEntry));
+            Check(atpResult.Contains("\"中文\""), "ATP keeps ROTR Chinese for unchanged key");
+            Check(atpResult.Contains("\"Café\""), "ATP preserves Windows-1252 text for changed key");
+            Check(!atpResult.Contains("\uFFFD"), "ATP must not corrupt non-UTF-8 characters");
+            Check(RotrHanpatchMerge.Prepare(mods, new List<ModEntry> {
+                new ModEntry { Path = rotr }, new ModEntry { Path = atp }
+            })[0].Path == atpMerged, "ATP cache reused");
             string looseMod = Path.Combine(root, "LooseMod");
             Directory.CreateDirectory(Path.Combine(looseMod, "Data", "English"));
             var entries = new List<ModStringEntry> { new ModStringEntry { Label = "GUI:Test", Text = "Hello" } };

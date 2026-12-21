@@ -138,7 +138,7 @@ namespace GeneralQoLModLauncher
             var entry = BigArchiveTool.ReadEntries(archive).FirstOrDefault(e =>
                 string.Equals(e.InternalPath.Replace('/', '\\'), @"Data\Generals.str", StringComparison.OrdinalIgnoreCase));
             if (entry == null) throw new IOException("资源包缺少 Generals.str: " + archive);
-            string text = Encoding.UTF8.GetString(BigArchiveTool.ReadEntryBytes(entry)).TrimStart('\uFEFF');
+            string text = GameTextCodec.DecodeTextSmart(BigArchiveTool.ReadEntryBytes(entry)).TrimStart('\uFEFF');
             var blocks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             string key = null;
             var lines = new List<string>();
