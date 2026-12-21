@@ -147,6 +147,42 @@ struct KindOfSelectionData
 	DrawableList newlySelectedDrawables;
 };
 // ------------------------------------------------------------------------------------------------
+static Bool isNonCombatUnitForSelectAll( const Object *object )
+{
+	if( !object )
+		return TRUE;
+	// Unarmed units (Engineers, Spies, Hackers, Black Lotus, Supply Trucks, Medics, etc.)
+	if( !object->isKindOf( KINDOF_CAN_ATTACK ) )
+		return TRUE;
+
+	if( object->isKindOf( KINDOF_INFANTRY ) )
+	{
+		if( object->hasSpecialPower( SPECIAL_BLACKLOTUS_CAPTURE_BUILDING ) ||
+			object->hasSpecialPower( SPECIAL_BLACKLOTUS_STEAL_CASH_HACK ) ||
+			object->hasSpecialPower( SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK ) ||
+			object->hasSpecialPower( SPECIAL_DISGUISE_AS_VEHICLE ) )
+		{
+			return TRUE;
+		}
+
+		if( const ThingTemplate *tmpl = object->getTemplate() )
+		{
+			AsciiString lowerName = tmpl->getName();
+			lowerName.toLower();
+			static const char *const kNonCombatTokens[] = {
+				"spy", "engineer", "hacker", "saboteur", "technician", "medic", "blacklotus", "worker"
+			};
+			for( size_t i = 0; i < sizeof(kNonCombatTokens) / sizeof(kNonCombatTokens[0]); ++i )
+			{
+				if( lowerName.str() && strstr( lowerName.str(), kNonCombatTokens[i] ) != nullptr )
+					return TRUE;
+			}
+		}
+	}
+
+	return FALSE;
+}
+
 static Bool kindOfUnitSelection( Drawable *test, void *userData )
 {
 	KindOfSelectionData *data = (KindOfSelectionData *) userData;
@@ -160,6 +196,14 @@ static Bool kindOfUnitSelection( Drawable *test, void *userData )
 			return FALSE;
 
 		Bool isKindOfMatch = object->isKindOfMulti(data->m_mustbeSet, data->m_mustbeClear);
+		// QoL: For Q (select all combat units across map), exclude non-combat specialists.
+		if( isKindOfMatch &&
+			data->m_mustbeClear.test( KINDOF_DOZER ) &&
+			!data->m_mustbeSet.test( KINDOF_AIRCRAFT ) &&
+			isNonCombatUnitForSelectAll( object ) )
+		{
+			isKindOfMatch = FALSE;
+		}
 
 		// only select objects if not already selected
 		if( object && isKindOfMatch &&

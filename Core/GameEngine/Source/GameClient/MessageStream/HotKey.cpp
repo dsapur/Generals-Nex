@@ -62,11 +62,13 @@
 #include "GameLogic/Object.h"
 #include "GameLogic/PartitionManager.h"
 #include "GameLogic/Module/ContainModule.h"
+#include "GameLogic/Module/SpecialPowerModule.h"
 #include "Common/ActionManager.h"
 #include "Common/AudioEventRTS.h"
 #include "Common/MessageStream.h"
 #include "Common/Player.h"
 #include "Common/PlayerList.h"
+#include "Common/SpecialPower.h"
 #include <vector>
 #include <algorithm>
 
@@ -85,6 +87,132 @@ struct SmartBoardGroup
 	ObjectID containerID;
 	std::vector<ObjectID> passengerIDs;
 };
+
+struct SmartCaptureCommand
+{
+	ObjectID unitID;
+	ObjectID targetID;
+	Int specialPowerID;
+};
+
+static SpecialPowerModuleInterface *findReadyCapturePower( Object *obj )
+{
+	if( !obj )
+		return nullptr;
+	SpecialPowerModuleInterface *sp = obj->findSpecialPowerModuleInterface( SPECIAL_INFANTRY_CAPTURE_BUILDING );
+	if( !sp )
+		sp = obj->findSpecialPowerModuleInterface( SPECIAL_BLACKLOTUS_CAPTURE_BUILDING );
+	if( !sp || sp->getPercentReady() < 1.0f || !sp->getSpecialPowerTemplate() )
+		return nullptr;
+	return sp;
+}
+
+static void buildSmartCapturePlan( std::vector<SmartCaptureCommand> &commands )
+{
+	commands.clear();
+	if( !TheInGameUI || !TheActionManager || !ThePartitionManager || !ThePlayerList )
+		return;
+
+	Player *localPlayer = ThePlayerList->getLocalPlayer();
+	const DrawableList *selected = TheInGameUI->getAllSelectedDrawables();
+	if( !localPlayer || !selected || selected->empty() )
+		return;
+
+	std::vector<Object *> capturers;
+	Coord3D centroid = { 0.0f, 0.0f, 0.0f };
+	for( DrawableListCIt it = selected->begin(); it != selected->end(); ++it )
+	{
+		Drawable *draw = *it;
+		Object *obj = draw ? draw->getObject() : nullptr;
+		if( !obj || !obj->isLocallyControlled() || obj->isEffectivelyDead() || obj->isContained() )
+			continue;
+		if( obj->isKindOf( KINDOF_STRUCTURE ) || obj->isKindOf( KINDOF_IMMOBILE ) || obj->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+			continue;
+		if( !findReadyCapturePower( obj ) )
+			continue;
+		capturers.push_back( obj );
+		if( const Coord3D *pPos = obj->getPosition() )
+		{
+			centroid.x += pPos->x;
+			centroid.y += pPos->y;
+			centroid.z += pPos->z;
+		}
+	}
+
+	if( capturers.empty() )
+		return;
+
+	centroid.x /= (Real)capturers.size();
+	centroid.y /= (Real)capturers.size();
+	centroid.z /= (Real)capturers.size();
+
+	std::vector<Object *> targets;
+	ObjectIterator *iter = ThePartitionManager->iterateObjectsInRange( &centroid, 650.0f, FROM_CENTER_2D, nullptr, ITER_SORTED_NEAR_TO_FAR );
+	if( iter )
+	{
+		MemoryPoolObjectHolder holder( iter );
+		for( Object *cand = iter->first(); cand; cand = iter->next() )
+		{
+			if( !cand || cand->isEffectivelyDead() || !cand->isKindOf( KINDOF_STRUCTURE ) )
+				continue;
+			if( cand->isKindOf( KINDOF_IMMUNE_TO_CAPTURE ) || cand->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+				continue;
+			if( cand->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) || cand->testStatus( OBJECT_STATUS_SOLD ) )
+				continue;
+			if( cand->getControllingPlayer() == localPlayer || cand->getRelationship( capturers[0] ) == ALLIES )
+				continue;
+			targets.push_back( cand );
+		}
+	}
+
+	if( targets.empty() )
+		return;
+
+	std::vector<Bool> targetAssigned( targets.size(), FALSE );
+	for( size_t i = 0; i < capturers.size(); ++i )
+	{
+		Object *unit = capturers[i];
+		SpecialPowerModuleInterface *sp = findReadyCapturePower( unit );
+		if( !sp || !unit->getPosition() )
+			continue;
+
+		Int bestIdx = -1;
+		Real bestScore = 1e30f;
+		const Coord3D *uPos = unit->getPosition();
+		for( size_t t = 0; t < targets.size(); ++t )
+		{
+			Object *cand = targets[t];
+			if( !TheActionManager->canCaptureBuilding( unit, cand, CMD_FROM_PLAYER ) )
+				continue;
+
+			const Coord3D *tPos = cand->getPosition();
+			if( !tPos )
+				continue;
+			const Real dx = uPos->x - tPos->x;
+			const Real dy = uPos->y - tPos->y;
+			// Prefer oil derricks / tech buildings first, and avoid stacking multiple units on the same building if others are free.
+			Real tier = cand->isKindOf( KINDOF_TECH_BUILDING ) ? 0.0f : 1.0f;
+			if( targetAssigned[t] )
+				tier += 2.0f;
+			const Real score = tier * 100000000.0f + (dx * dx + dy * dy);
+			if( score < bestScore )
+			{
+				bestScore = score;
+				bestIdx = (Int)t;
+			}
+		}
+
+		if( bestIdx >= 0 )
+		{
+			targetAssigned[bestIdx] = TRUE;
+			SmartCaptureCommand cmd;
+			cmd.unitID = unit->getID();
+			cmd.targetID = targets[bestIdx]->getID();
+			cmd.specialPowerID = sp->getSpecialPowerTemplate()->getID();
+			commands.push_back( cmd );
+		}
+	}
+}
 
 static Bool isBoardableContainer( const Object *obj, const ContainModuleInterface *contain )
 {
@@ -310,6 +438,26 @@ static Bool tryExecuteSmartBoardHotkey()
 	if( !TheMessageStream )
 		return FALSE;
 
+	std::vector<SmartCaptureCommand> captureCommands;
+	buildSmartCapturePlan( captureCommands );
+	if( !captureCommands.empty() )
+	{
+		for( size_t i = 0; i < captureCommands.size(); ++i )
+		{
+			GameMessage *capMsg = TheMessageStream->appendMessage( GameMessage::MSG_DO_SPECIAL_POWER_AT_OBJECT );
+			capMsg->appendIntegerArgument( captureCommands[i].specialPowerID );
+			capMsg->appendObjectIDArgument( captureCommands[i].targetID );
+			capMsg->appendIntegerArgument( 0 );
+			capMsg->appendObjectIDArgument( captureCommands[i].unitID );
+		}
+
+		AudioEventRTS buttonClick( "GUIClick" );
+		if( TheAudio )
+			TheAudio->addAudioEvent( &buttonClick );
+
+		return TRUE;
+	}
+
 	std::vector<SmartBoardGroup> groups;
 	std::vector<ObjectID> savedSelectionIDs;
 	buildSmartBoardPlan( groups, savedSelectionIDs );
@@ -345,6 +493,11 @@ Bool canExecuteSmartBoardHotkey()
 {
 	if( !TheInGameUI || TheInGameUI->getSelectCount() <= 0 || !TheInGameUI->areSelectedObjectsControllable() )
 		return FALSE;
+
+	std::vector<SmartCaptureCommand> captureCommands;
+	buildSmartCapturePlan( captureCommands );
+	if( !captureCommands.empty() )
+		return TRUE;
 
 	std::vector<SmartBoardGroup> groups;
 	std::vector<ObjectID> savedSelectionIDs;

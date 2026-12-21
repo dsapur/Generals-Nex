@@ -49,10 +49,12 @@
 #include "GameClient/InGameUI.h"
 
 #include "GameLogic/GameLogic.h"
+#include "GameLogic/Module/BodyModule.h"
 #include "GameLogic/Module/CreateModule.h"
 #include "GameLogic/Module/ParkingPlaceBehavior.h"
 #include "GameLogic/Module/ProductionUpdate.h"
 #include "GameLogic/Object.h"
+#include "GameLogic/PartitionManager.h"
 #include "GameLogic/ScriptEngine.h"
 
 
@@ -613,6 +615,56 @@ UpdateSleepTime ProductionUpdate::update()
 		m_setFlags.clear();
 		m_flagsDirty = FALSE;
 
+	}
+
+	// QoL: War Factories automatically repair nearby friendly vehicles, and
+	// Barracks automatically heal nearby friendly infantry (no INI edits needed).
+	if( ThePartitionManager && us && !us->isEffectivelyDead() &&
+		!us->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) &&
+		!us->testStatus( OBJECT_STATUS_SOLD ) &&
+		!us->isDisabled() &&
+		( ( now + (UnsignedInt)us->getID() ) % LOGICFRAMES_PER_SECOND ) == 0 )
+	{
+		const Bool isWarFactory = us->isKindOf( KINDOF_FS_WARFACTORY );
+		const Bool isBarracks = us->isKindOf( KINDOF_FS_BARRACKS );
+		if( isWarFactory || isBarracks )
+		{
+			const Real auraRadius = 260.0f;
+			ObjectIterator *iter = ThePartitionManager->iterateObjectsInRange( us->getPosition(), auraRadius, FROM_CENTER_2D, nullptr, ITER_FASTEST );
+			if( iter )
+			{
+				MemoryPoolObjectHolder holder( iter );
+				for( Object *target = iter->first(); target; target = iter->next() )
+				{
+					if( !target || target == us || target->isEffectivelyDead() || target->isContained() )
+						continue;
+					if( target->testStatus( OBJECT_STATUS_UNDER_CONSTRUCTION ) || target->testStatus( OBJECT_STATUS_SOLD ) )
+						continue;
+					if( target->isKindOf( KINDOF_STRUCTURE ) || target->isKindOf( KINDOF_IGNORED_IN_GUI ) )
+						continue;
+					if( us->getRelationship( target ) != ALLIES )
+						continue;
+
+					const Bool validVehicle = isWarFactory && target->isKindOf( KINDOF_VEHICLE ) && !target->isKindOf( KINDOF_AIRCRAFT );
+					const Bool validInfantry = isBarracks && target->isKindOf( KINDOF_INFANTRY );
+					if( !validVehicle && !validInfantry )
+						continue;
+
+					BodyModuleInterface *body = target->getBodyModule();
+					if( !body )
+						continue;
+					const Real maxHealth = body->getMaxHealth();
+					const Real curHealth = body->getHealth();
+					if( maxHealth <= 0.0f || curHealth >= maxHealth )
+						continue;
+
+					const Real minHeal = validVehicle ? 25.0f : 15.0f;
+					const Real pctHeal = maxHealth * ( validVehicle ? 0.04f : 0.05f );
+					const Real amount = ( pctHeal > minHeal ) ? pctHeal : minHeal;
+					target->attemptHealing( amount, us );
+				}
+			}
+		}
 	}
 
 	// if nothing in the queue get outta here
