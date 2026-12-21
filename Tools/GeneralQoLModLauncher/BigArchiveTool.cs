@@ -28,6 +28,7 @@ namespace GeneralQoLModLauncher
         public string Format { get; set; } // "STR", "CSF", "TXT"
         public string InternalArchivePath { get; set; }
         public string DirectOutputPath { get; set; }
+        public string BackupOriginalPath { get; set; }
         public string TargetPatchBigPath { get; set; }
         public uint CsfLanguageId { get; set; }
         public List<ModStringEntry> Entries { get; set; }
@@ -473,6 +474,46 @@ namespace GeneralQoLModLauncher
             return useGib || File.Exists(gibPath) ? gibPath : Path.Combine(directory, "!!!Z_ChinesePatch.big");
         }
 
+        public static void ApplyLooseStrPatch(string looseStrPath, string backupPath, byte[] payload)
+        {
+            if (string.IsNullOrEmpty(looseStrPath) || string.IsNullOrEmpty(backupPath))
+                throw new ArgumentException("路径为空。");
+            if (!File.Exists(backupPath) && File.Exists(looseStrPath))
+            {
+                string backupTemp = backupPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.Copy(looseStrPath, backupTemp, true);
+                    File.Move(backupTemp, backupPath);
+                }
+                finally { if (File.Exists(backupTemp)) File.Delete(backupTemp); }
+            }
+            string temp = looseStrPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllBytes(temp, payload);
+                if (File.Exists(looseStrPath)) File.Replace(temp, looseStrPath, null);
+                else File.Move(temp, looseStrPath);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        public static bool RestoreLooseStrPatch(string looseStrPath, string backupPath)
+        {
+            if (string.IsNullOrEmpty(looseStrPath) || string.IsNullOrEmpty(backupPath) || !File.Exists(backupPath))
+                return false;
+            string temp = looseStrPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(backupPath, temp, true);
+                if (File.Exists(looseStrPath)) File.Replace(temp, looseStrPath, null);
+                else File.Move(temp, looseStrPath);
+                File.Delete(backupPath);
+                return true;
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
         public static LoadedModTextSource LoadFromModPath(string modPath)
         {
             if (string.IsNullOrEmpty(modPath))
@@ -548,13 +589,16 @@ namespace GeneralQoLModLauncher
                 string looseStr = Path.Combine(modPath, "Data\\generals.str");
                 if (File.Exists(looseStr))
                 {
+                    string backupPath = looseStr + ".orig.bak";
+                    string readPath = File.Exists(backupPath) ? backupPath : looseStr;
                     return new LoadedModTextSource
                     {
-                        SourceDescription = "松散 Data\\generals.str",
+                        SourceDescription = File.Exists(backupPath) ? "松散 Data\\generals.str（已启用汉化，读取原备份）" : "松散 Data\\generals.str",
                         Format = "STR",
                         InternalArchivePath = "Data\\generals.str",
-                        DirectOutputPath = Path.Combine(modPath, "generals.zh_CN.str"),
-                        Entries = ParseStr(File.ReadAllBytes(looseStr))
+                        DirectOutputPath = looseStr,
+                        BackupOriginalPath = backupPath,
+                        Entries = ParseStr(File.ReadAllBytes(readPath))
                     };
                 }
 

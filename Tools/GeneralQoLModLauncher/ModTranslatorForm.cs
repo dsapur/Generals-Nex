@@ -524,12 +524,14 @@ namespace GeneralQoLModLauncher
                 RebuildFilter();
 
                 bool isModTarget = !string.IsNullOrEmpty(_source.TargetPatchBigPath);
+                bool isLooseStrTarget = !string.IsNullOrEmpty(_source.BackupOriginalPath);
                 _btnExportPatch.Text = isModTarget
                     ? "生成补丁 (" + Path.GetFileName(_source.TargetPatchBigPath) + ")"
-                    : "保存翻译结果文件";
-                _btnRemovePatch.Enabled = isModTarget && (File.Exists(_source.TargetPatchBigPath) ||
+                    : (isLooseStrTarget ? "应用汉化 (备份原 generals.str)" : "保存翻译结果文件");
+                _btnRemovePatch.Enabled = (isModTarget && (File.Exists(_source.TargetPatchBigPath) ||
                     (Path.GetExtension(_source.TargetPatchBigPath).Equals(".gib", StringComparison.OrdinalIgnoreCase) &&
-                     File.Exists(Path.ChangeExtension(_source.TargetPatchBigPath, ".big"))));
+                     File.Exists(Path.ChangeExtension(_source.TargetPatchBigPath, ".big"))))) ||
+                    (isLooseStrTarget && File.Exists(_source.BackupOriginalPath));
 
                 UpdateSummaryLabel();
             }
@@ -546,10 +548,21 @@ namespace GeneralQoLModLauncher
 
         private void LoadExistingPatchTranslationsIfPresent()
         {
-            if (_source == null || string.IsNullOrEmpty(_source.TargetPatchBigPath)) return;
+            if (_source == null) return;
             string existingPath = _source.TargetPatchBigPath;
-            if (!File.Exists(existingPath) && Path.GetExtension(existingPath).Equals(".gib", StringComparison.OrdinalIgnoreCase))
-                existingPath = Path.ChangeExtension(existingPath, ".big");
+            if (!string.IsNullOrEmpty(existingPath))
+            {
+                if (!File.Exists(existingPath) && Path.GetExtension(existingPath).Equals(".gib", StringComparison.OrdinalIgnoreCase))
+                    existingPath = Path.ChangeExtension(existingPath, ".big");
+            }
+            else if (!string.IsNullOrEmpty(_source.BackupOriginalPath) && File.Exists(_source.BackupOriginalPath) && !string.IsNullOrEmpty(_source.DirectOutputPath))
+            {
+                existingPath = _source.DirectOutputPath;
+            }
+            else
+            {
+                return;
+            }
             if (!File.Exists(existingPath)) return;
             try
             {
@@ -911,10 +924,12 @@ namespace GeneralQoLModLauncher
                 _btnStart.Enabled = true;
                 _btnStop.Enabled = false;
                 _btnExportPatch.Enabled = true;
-                _btnRemovePatch.Enabled = _source != null && !string.IsNullOrEmpty(_source.TargetPatchBigPath) &&
-                    (File.Exists(_source.TargetPatchBigPath) ||
-                     (Path.GetExtension(_source.TargetPatchBigPath).Equals(".gib", StringComparison.OrdinalIgnoreCase) &&
-                      File.Exists(Path.ChangeExtension(_source.TargetPatchBigPath, ".big"))));
+                _btnRemovePatch.Enabled = _source != null && (
+                    (!string.IsNullOrEmpty(_source.TargetPatchBigPath) &&
+                     (File.Exists(_source.TargetPatchBigPath) ||
+                      (Path.GetExtension(_source.TargetPatchBigPath).Equals(".gib", StringComparison.OrdinalIgnoreCase) &&
+                       File.Exists(Path.ChangeExtension(_source.TargetPatchBigPath, ".big"))))) ||
+                    (!string.IsNullOrEmpty(_source.BackupOriginalPath) && File.Exists(_source.BackupOriginalPath)));
                 if (_progressSaveError != null)
                 {
                     _closeAfterTranslation = false;
@@ -932,12 +947,22 @@ namespace GeneralQoLModLauncher
 
         private void RemoveChinesePatch()
         {
-            if (_isTranslating) return;
-            if (_source == null || string.IsNullOrEmpty(_source.TargetPatchBigPath))
-                return;
+            if (_isTranslating || _source == null) return;
 
             try
             {
+                if (!string.IsNullOrEmpty(_source.BackupOriginalPath))
+                {
+                    if (!GameTextCodec.RestoreLooseStrPatch(_source.DirectOutputPath, _source.BackupOriginalPath))
+                        return;
+                    _btnRemovePatch.Enabled = false;
+                    _lblStatus.Text = "已从备份还原原 Data\\generals.str（本地翻译缓存保留不变）。";
+                    LoadTarget(_txtSourcePath.Text);
+                    return;
+                }
+                if (string.IsNullOrEmpty(_source.TargetPatchBigPath))
+                    return;
+
                 File.Delete(_source.TargetPatchBigPath);
                 if (Path.GetExtension(_source.TargetPatchBigPath).Equals(".gib", StringComparison.OrdinalIgnoreCase))
                     File.Delete(Path.ChangeExtension(_source.TargetPatchBigPath, ".big"));
@@ -974,6 +999,20 @@ namespace GeneralQoLModLauncher
                         "已成功生成最高优先级汉化补丁包：\n" + _source.TargetPatchBigPath +
                         "\n\n内含：" + _source.InternalArchivePath + "\n直接勾选该 Mod 启动游戏即可生效（不会破坏原 Mod 文件）。",
                         "导出成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                if (!askSavePath && !string.IsNullOrEmpty(_source.BackupOriginalPath) && !string.IsNullOrEmpty(_source.DirectOutputPath))
+                {
+                    byte[] payload = GameTextCodec.WriteStr(_source.Entries);
+                    GameTextCodec.ApplyLooseStrPatch(_source.DirectOutputPath, _source.BackupOriginalPath, payload);
+                    _btnRemovePatch.Enabled = true;
+                    _lblStatus.Text = "已应用松散 Data\\generals.str 汉化（原文件已备份为 .orig.bak）。";
+                    MessageBox.Show(this,
+                        "已应用汉化到：\n" + _source.DirectOutputPath +
+                        "\n\n原文件已安全备份为：\n" + _source.BackupOriginalPath +
+                        "\n如需恢复原语言，点击“移除汉化补丁”即可一键还原。",
+                        "应用成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
 

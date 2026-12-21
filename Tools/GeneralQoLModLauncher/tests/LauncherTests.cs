@@ -135,6 +135,23 @@ internal static class LauncherTests
             Check(source.InternalArchivePath == "Data\\Generals.str", "Original path preserved");
             BigArchiveTool.WriteSingleFileBig(source.TargetPatchBigPath, source.InternalArchivePath, Encoding.UTF8.GetBytes("PATCH\n\"patch\"\nEND\n"));
             Check(GameTextCodec.LoadFromModPath(root).Entries[0].Label == "GIB", "Patch excluded from source");
+            string looseStrMod = Path.Combine(root, "LooseStrMod");
+            string looseStrDir = Path.Combine(looseStrMod, "Data");
+            Directory.CreateDirectory(looseStrDir);
+            string looseStrPath = Path.Combine(looseStrDir, "generals.str");
+            File.WriteAllText(looseStrPath, "GUI:Play\r\n\"Play\"\r\nEND\r\n", new UTF8Encoding(false));
+            var strSource = GameTextCodec.LoadFromModPath(looseStrMod);
+            Check(!string.IsNullOrEmpty(strSource.BackupOriginalPath) && strSource.DirectOutputPath == looseStrPath, "Loose STR backup target");
+            GameTextCodec.ApplyLooseStrPatch(strSource.DirectOutputPath, strSource.BackupOriginalPath,
+                new UTF8Encoding(false).GetBytes("GUI:Play\r\n\"开始\"\r\nEND\r\n"));
+            Check(File.Exists(strSource.BackupOriginalPath), "Loose STR backup created");
+            Check(File.ReadAllText(looseStrPath, Encoding.UTF8).Contains("\"开始\""), "Loose STR patched in place");
+            // Re-applying must preserve the original backup.
+            GameTextCodec.ApplyLooseStrPatch(strSource.DirectOutputPath, strSource.BackupOriginalPath,
+                new UTF8Encoding(false).GetBytes("GUI:Play\r\n\"开始游戏\"\r\nEND\r\n"));
+            Check(GameTextCodec.LoadFromModPath(looseStrMod).Entries[0].Text == "Play", "Loose STR reload reads original backup");
+            Check(GameTextCodec.RestoreLooseStrPatch(strSource.DirectOutputPath, strSource.BackupOriginalPath), "Loose STR restore succeeds");
+            Check(!File.Exists(strSource.BackupOriginalPath) && File.ReadAllText(looseStrPath, Encoding.UTF8).Contains("\"Play\""), "Loose STR restored to original");
         }
         finally { Directory.Delete(root, true); }
         Console.WriteLine("Launcher tests passed.");
