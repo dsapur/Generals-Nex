@@ -175,7 +175,7 @@ namespace GeneralQoLModLauncher
             var bottomPanel = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 148,
+                Height = 180,
                 Padding = new Padding(12, 10, 12, 10),
                 BackColor = Color.FromArgb(30, 34, 41)
             };
@@ -243,11 +243,15 @@ namespace GeneralQoLModLauncher
             var btnPlayVanilla = MakeButton("直接玩原版 + QoL", 288, 52, 145, 34);
             btnPlayVanilla.Click += (s, e) => LaunchGame(new List<ModEntry>());
 
-            var btnTranslate = MakeButton("一键联网汉化", 443, 52, 134, 34);
+            var btnTranslate = MakeButton("一键联网汉化", 443, 52, 145, 34);
             btnTranslate.BackColor = Color.FromArgb(46, 134, 92);
             btnTranslate.Click += (s, e) => OpenTranslatorTool();
 
-            var btnClearCache = MakeButton("清理缓存", 585, 52, 74, 34);
+            var btnExportMerged = MakeButton("合成为独立 Mod", 14, 94, 150, 32);
+            btnExportMerged.BackColor = Color.FromArgb(88, 101, 168);
+            btnExportMerged.Click += (s, e) => ExportMergedMod();
+
+            var btnClearCache = MakeButton("清理缓存", 174, 94, 104, 32);
             btnClearCache.Click += (s, e) => ClearMergeCache();
 
             _btnLaunch = new Button
@@ -268,13 +272,13 @@ namespace GeneralQoLModLauncher
             {
                 Text = "提示：把任意 .big / .gib 文件或 Mod 文件夹放入 Mods 目录，或直接拖进本窗口即可加载。",
                 AutoSize = true,
-                Location = new Point(14, 108),
+                Location = new Point(14, 140),
                 ForeColor = Color.FromArgb(160, 174, 192)
             };
 
             bottomPanel.Controls.AddRange(new Control[] {
                 _chkBorderless, _chkQuickStart, lblCam, _cmbCamHeight, lblArgs, _txtExtraArgs,
-                btnOpenMods, _btnRemoveCustom, btnPlayVanilla, btnTranslate, _btnLaunch, _lblStatus
+                btnOpenMods, _btnRemoveCustom, btnPlayVanilla, btnTranslate, btnExportMerged, btnClearCache, _btnLaunch, _lblStatus
             });
 
             Controls.Add(_listView);
@@ -506,6 +510,81 @@ namespace GeneralQoLModLauncher
             var selected = _listView.SelectedItems.Count > 0 ? _listView.SelectedItems[0].Tag as ModEntry : null;
             _btnRemoveCustom.Enabled = selected != null && selected.IsCustomAdded;
             UpdateStatusBar();
+        }
+
+        private void ExportMergedMod()
+        {
+            var mods = _listView.CheckedItems.Cast<ListViewItem>()
+                .Select(i => i.Tag as ModEntry)
+                .Where(m => m != null && !m.IsVanilla)
+                .ToList();
+            string matchedName;
+            try
+            {
+                matchedName = RotrHanpatchMerge.GetMatchedDisplayName(_modsDir, mods);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "合并失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (string.IsNullOrEmpty(matchedName))
+            {
+                MessageBox.Show(this,
+                    "请先同时勾选一个原 MOD 和对应的子 MOD（如 ROTR + hanpatch / Pacific Alliance / rotr atp，或在 Mods\\submod_rules.json 中配置规则）。",
+                    "未匹配合并规则", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string folderName = matchedName;
+            bool fullCopy = false;
+            using (var dlg = new Form())
+            {
+                dlg.Text = "合成为独立 Mod 文件夹";
+                dlg.Size = new Size(440, 210);
+                dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                dlg.MaximizeBox = false;
+                dlg.MinimizeBox = false;
+                dlg.StartPosition = FormStartPosition.CenterParent;
+                dlg.BackColor = Color.FromArgb(30, 34, 41);
+                dlg.ForeColor = Color.White;
+
+                var lbl = new Label { Text = "输出到 Mods 目录下的新文件夹名称：", Location = new Point(16, 16), AutoSize = true };
+                var txt = new TextBox { Text = matchedName, Location = new Point(16, 42), Width = 392, BackColor = Color.FromArgb(42, 47, 56), ForeColor = Color.White };
+                var chkCopy = new CheckBox
+                {
+                    Text = "使用完整复制（慢且占空间；不勾选则用 NTFS 硬链接，秒生成且删子 Mod 不影响）",
+                    Location = new Point(16, 76),
+                    Size = new Size(396, 40),
+                    Checked = false
+                };
+                var btnOk = new Button { Text = "开始合成", DialogResult = DialogResult.OK, Location = new Point(226, 126), Size = new Size(92, 32), BackColor = Color.FromArgb(42, 130, 218), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+                var btnCancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Location = new Point(326, 126), Size = new Size(82, 32), BackColor = Color.FromArgb(52, 58, 69), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+                dlg.Controls.AddRange(new Control[] { lbl, txt, chkCopy, btnOk, btnCancel });
+                dlg.AcceptButton = btnOk;
+                dlg.CancelButton = btnCancel;
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                folderName = txt.Text;
+                fullCopy = chkCopy.Checked;
+            }
+
+            try
+            {
+                UseWaitCursor = true;
+                string outputDir = RotrHanpatchMerge.ExportMergedFolder(_modsDir, mods, folderName, fullCopy);
+                RefreshModList();
+                _lblStatus.Text = "已合成独立 Mod：" + outputDir;
+                MessageBox.Show(this,
+                    "已成功合成为独立 Mod 文件夹：\n" + outputDir +
+                    "\n\n以后只需要勾选这一个 Mod 即可直接启动！\n" +
+                    (fullCopy ? "（当前为完整复制，可自由移动/删除源目录）" : "（当前为 NTFS 硬链接，删掉原/子 Mod 文件夹后数据仍完整保留在新目录中）"),
+                    "合成成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "合成失败：\n" + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { UseWaitCursor = false; }
         }
 
         private void ClearMergeCache()

@@ -134,6 +134,66 @@ namespace GeneralQoLModLauncher
         {
             if (mods == null || mods.Count < 2) return mods;
 
+            SubmodMergeRule activeRule;
+            ModEntry activeBase;
+            ModEntry activeSub;
+            string displayName;
+            if (!MatchSingleRule(modsDirectory, mods, out activeRule, out activeBase, out activeSub, out displayName))
+                return mods;
+
+            string destination = BuildCachedMerge(modsDirectory, activeBase.Path, activeSub.Path, activeRule, displayName);
+            var result = mods.Where(m => m != activeBase && m != activeSub).ToList();
+            result.Insert(0, new ModEntry { Name = displayName, Path = destination, Source = "合并缓存" });
+            return result;
+        }
+
+        public static string GetMatchedDisplayName(string modsDirectory, List<ModEntry> mods)
+        {
+            SubmodMergeRule activeRule;
+            ModEntry activeBase;
+            ModEntry activeSub;
+            string displayName;
+            return MatchSingleRule(modsDirectory, mods, out activeRule, out activeBase, out activeSub, out displayName)
+                ? displayName : null;
+        }
+
+        public static string ExportMergedFolder(string modsDirectory, List<ModEntry> mods, string targetFolderName, bool fullCopy)
+        {
+            if (string.IsNullOrEmpty(modsDirectory))
+                throw new IOException("Mods 目录无效。");
+            SubmodMergeRule activeRule;
+            ModEntry activeBase;
+            ModEntry activeSub;
+            string displayName;
+            if (!MatchSingleRule(modsDirectory, mods, out activeRule, out activeBase, out activeSub, out displayName))
+                throw new IOException("当前勾选的 MOD 未匹配到任何合并规则（请同时勾选原 MOD 与对应的子 MOD）。");
+
+            string folderName = string.IsNullOrWhiteSpace(targetFolderName) ? displayName : targetFolderName.Trim();
+            folderName = SanitizeFileName(folderName).Trim('.', ' ');
+            if (string.IsNullOrEmpty(folderName) || folderName.Contains("\\") || folderName.Contains("/") || IsCacheDirectory(folderName))
+                throw new IOException("目标文件夹名称无效：" + targetFolderName);
+
+            string destination = Path.GetFullPath(Path.Combine(modsDirectory, folderName));
+            string basePath = Path.GetFullPath(activeBase.Path);
+            string patchPath = Path.GetFullPath(activeSub.Path);
+            if (Directory.Exists(destination) || File.Exists(destination))
+                throw new IOException("目标文件夹已存在，请更换名称或先删除旧目录：\n" + destination);
+            if (IsInside(destination, basePath) || IsInside(destination, patchPath))
+                throw new IOException("目标文件夹不能位于源 MOD 目录内。");
+
+            BuildMergeIntoDirectory(modsDirectory, basePath, patchPath, activeRule, displayName, destination, false, fullCopy);
+            return destination;
+        }
+
+        private static bool MatchSingleRule(string modsDirectory, List<ModEntry> mods,
+            out SubmodMergeRule activeRule, out ModEntry activeBase, out ModEntry activeSub, out string displayName)
+        {
+            activeRule = null;
+            activeBase = null;
+            activeSub = null;
+            displayName = null;
+            if (mods == null || mods.Count < 2) return false;
+
             var rules = LoadRules(modsDirectory);
             var matched = new List<Tuple<SubmodMergeRule, ModEntry, ModEntry>>();
             var matchedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -149,7 +209,7 @@ namespace GeneralQoLModLauncher
                 matched.Add(Tuple.Create(rule, baseMod, subMod));
             }
 
-            if (matched.Count == 0) return mods;
+            if (matched.Count == 0) return false;
 
             if (matched.Count > 1)
             {
@@ -160,17 +220,13 @@ namespace GeneralQoLModLauncher
             }
 
             var chosen = matched[0];
-            var activeRule = chosen.Item1;
-            var activeBase = chosen.Item2;
-            var activeSub = chosen.Item3;
-            string displayName = string.IsNullOrWhiteSpace(activeRule.Name)
+            activeRule = chosen.Item1;
+            activeBase = chosen.Item2;
+            activeSub = chosen.Item3;
+            displayName = string.IsNullOrWhiteSpace(activeRule.Name)
                 ? activeRule.BaseFolder + " + " + activeRule.SubmodFolder
                 : activeRule.Name;
-
-            string destination = BuildCachedMerge(modsDirectory, activeBase.Path, activeSub.Path, activeRule, displayName);
-            var result = mods.Where(m => m != activeBase && m != activeSub).ToList();
-            result.Insert(0, new ModEntry { Name = displayName, Path = destination, Source = "合并缓存" });
-            return result;
+            return true;
         }
 
         private static string BuildCachedMerge(string modsDirectory, string rawBasePath, string rawPatchPath, SubmodMergeRule rule, string displayName)
@@ -190,8 +246,19 @@ namespace GeneralQoLModLauncher
             string fingerprint = Fingerprint(mode, rule, basePath, baseFiles, patchPath, patchFiles);
             string destination = Path.Combine(cacheRoot, cachePrefix + fingerprint);
             string marker = Path.Combine(destination, ".merge-complete");
-
             if (File.Exists(marker)) return destination;
+
+            BuildMergeIntoDirectory(cacheRoot, basePath, patchPath, rule, displayName, destination, true, false);
+            return destination;
+        }
+
+        private static void BuildMergeIntoDirectory(string stagingParent, string basePath, string patchPath,
+            SubmodMergeRule rule, string displayName, string destination, bool writeMarker, bool fullCopy)
+        {
+            var baseFiles = GetFiles(basePath);
+            var patchFiles = GetFiles(patchPath);
+            string mode = (rule.Mode ?? "replace").Trim();
+            string fingerprint = Fingerprint(mode, rule, basePath, baseFiles, patchPath, patchFiles);
 
             // Pre-validate mode-specific requirements before creating staging directory.
             string atpMergedText = null;
@@ -214,12 +281,12 @@ namespace GeneralQoLModLauncher
                 throw new IOException(displayName + "：不支持的合并模式 \"" + mode + "\"。");
             }
 
-            Directory.CreateDirectory(cacheRoot);
-            string staging = Path.Combine(cacheRoot, ".staging-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(stagingParent);
+            string staging = Path.Combine(stagingParent, ".staging-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(staging);
             try
             {
-                CopyFiles(basePath, baseFiles, staging, displayName);
+                CopyFiles(basePath, baseFiles, staging, displayName, fullCopy);
                 if (rule.RemoveBaseFiles != null)
                 {
                     foreach (string name in rule.RemoveBaseFiles)
@@ -231,7 +298,7 @@ namespace GeneralQoLModLauncher
 
                 if (mode.Equals("replace", StringComparison.OrdinalIgnoreCase))
                 {
-                    CopyFiles(patchPath, patchFiles, staging, displayName);
+                    CopyFiles(patchPath, patchFiles, staging, displayName, fullCopy);
                 }
                 else
                 {
@@ -240,8 +307,10 @@ namespace GeneralQoLModLauncher
                     {
                         string target = Path.Combine(staging, new string('!', 24) + prefix + Path.GetFileName(file) + ".gib");
                         if (File.Exists(target)) File.Delete(target);
-                        if (!CreateHardLink(target, file, IntPtr.Zero))
-                            throw new IOException(displayName + "：无法创建资源硬链接（请确保 MOD 与缓存位于同一 NTFS 分区）。",
+                        if (fullCopy)
+                            File.Copy(file, target, true);
+                        else if (!CreateHardLink(target, file, IntPtr.Zero))
+                            throw new IOException(displayName + "：无法创建资源硬链接（请确保 MOD 与目标目录位于同一 NTFS 分区，或改用完整复制模式）。",
                                 new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
                     }
                     if (atpMergedText != null)
@@ -254,17 +323,16 @@ namespace GeneralQoLModLauncher
 
                 if (Fingerprint(mode, rule, basePath, GetFiles(basePath), patchPath, GetFiles(patchPath)) != fingerprint)
                     throw new IOException(displayName + "：合并期间源 MOD 已变化，请重试。");
-                File.WriteAllText(Path.Combine(staging, ".merge-complete"), fingerprint);
+                if (writeMarker)
+                    File.WriteAllText(Path.Combine(staging, ".merge-complete"), fingerprint);
                 if (Directory.Exists(destination))
-                    throw new IOException(displayName + "：合并缓存目录已存在但不完整，请清理缓存后重试。");
+                    throw new IOException(displayName + "：目标目录已存在，请更换名称或清理缓存后重试。");
                 Directory.Move(staging, destination);
             }
             finally
             {
                 if (Directory.Exists(staging)) Directory.Delete(staging, true);
             }
-
-            return destination;
         }
 
         private static string BuildAtpMergedText(List<string> baseFiles, List<string> patchFiles, SubmodMergeRule rule, string displayName)
@@ -392,7 +460,7 @@ namespace GeneralQoLModLauncher
                 return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text.ToString()))).Replace("-", "").Substring(0, 24);
         }
 
-        private static void CopyFiles(string root, List<string> files, string destination, string displayName)
+        private static void CopyFiles(string root, List<string> files, string destination, string displayName, bool fullCopy)
         {
             foreach (string file in files)
             {
@@ -401,10 +469,10 @@ namespace GeneralQoLModLauncher
                 // Remove an existing cache link before replacing it. Writing through
                 // a hard link would also modify the source archive.
                 if (File.Exists(target)) File.Delete(target);
-                if (IsArchive(file))
+                if (!fullCopy && IsArchive(file))
                 {
                     if (!CreateHardLink(target, file, IntPtr.Zero))
-                        throw new IOException(displayName + "：无法为资源包创建硬链接，请将 MOD 和缓存放在同一 NTFS 卷上。",
+                        throw new IOException(displayName + "：无法为资源包创建硬链接，请将 MOD 和目标目录放在同一 NTFS 卷上，或改用完整复制模式。",
                             new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
                 }
                 else File.Copy(file, target);

@@ -108,6 +108,19 @@ internal static class LauncherTests
             Check(RotrHanpatchMerge.GetCacheSizeBytes(mods) > 0, "Cache size reported");
             Check(RotrHanpatchMerge.ClearCache(mods), "ClearCache removes cache directory");
             Check(RotrHanpatchMerge.GetCacheSizeBytes(mods) == 0, "Cache empty after ClearCache");
+            // Standalone merged folder survives deleting the submod directory (hard-link mode).
+            string exportedHard = RotrHanpatchMerge.ExportMergedFolder(mods, new List<ModEntry> {
+                new ModEntry { Path = sw }, new ModEntry { Path = swSub }
+            }, "SW_Standalone_Hard", false);
+            string exportedCopy = RotrHanpatchMerge.ExportMergedFolder(mods, new List<ModEntry> {
+                new ModEntry { Path = sw }, new ModEntry { Path = swSub }
+            }, "SW_Standalone_Copy", true);
+            Directory.Delete(swSub, true);
+            Check(File.ReadAllText(Directory.GetFiles(exportedHard, "*SW-patch.big.gib").Single()) == "submod",
+                "Hard-linked standalone folder survives deleting submod");
+            Check(File.ReadAllText(Directory.GetFiles(exportedCopy, "*SW-patch.big.gib").Single()) == "submod",
+                "Copied standalone folder survives deleting submod");
+            Check(!File.Exists(Path.Combine(exportedHard, ".merge-complete")), "Standalone folder has no cache marker");
             string looseMod = Path.Combine(root, "LooseMod");
             Directory.CreateDirectory(Path.Combine(looseMod, "Data", "English"));
             var entries = new List<ModStringEntry> { new ModStringEntry { Label = "GUI:Test", Text = "Hello" } };
